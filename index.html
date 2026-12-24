@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="description" content="3D 方塊體素風多人連線刷寶地下城，支援手機雙手觸控、瀏覽器自動存檔、存檔碼備份與 4 位數房號即時連線。">
+  <meta name="theme-color" content="#1a1613">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23231d19'/%3E%3Crect x='10' y='10' width='44' height='44' fill='%233d6b47'/%3E%3Crect x='10' y='24' width='44' height='30' fill='%236b5442'/%3E%3Crect x='24' y='18' width='16' height='16' fill='%2338d67a'/%3E%3C/svg%3E">
+  <title>方塊地牢 Voxel Dungeons</title>
+  <link rel="stylesheet" href="./css/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+</head>
+<body>
+  <main id="game-shell">
+    <canvas id="game-canvas" aria-label="方塊地牢 3D 遊戲畫面"></canvas>
+
+    <!-- Floating combat numbers & loot popups -->
+    <div id="floating-layer" aria-hidden="true"></div>
+
+    <!-- Top HUD -->
+    <header id="hud-top">
+      <section class="hero-card" aria-label="角色狀態">
+        <div class="hero-row">
+          <span id="hud-level" class="lvl-badge">Lv.1</span>
+          <span id="hud-name" class="hero-name">方塊勇者</span>
+          <span id="hud-power" class="power-tag">戰力 12</span>
+        </div>
+        <div class="bar-wrap hp-wrap" aria-label="生命值">
+          <div id="hud-hp-fill" class="bar-fill hp-fill" style="width: 100%"></div>
+          <span id="hud-hp-text" class="bar-text">168 / 168</span>
+        </div>
+        <div class="bar-wrap xp-wrap" aria-label="經驗值">
+          <div id="hud-xp-fill" class="bar-fill xp-fill" style="width: 0%"></div>
+        </div>
+        <div class="resource-row">
+          <span class="res-pill emerald-pill" title="綠寶石">💎 <strong id="hud-emeralds">25</strong></span>
+          <span class="res-pill ench-pill" title="附魔點數">✨ <strong id="hud-ench">2</strong></span>
+          <span id="hud-room-pill" class="res-pill room-pill">單人離線</span>
+        </div>
+      </section>
+
+      <section class="floor-banner" aria-label="地牢資訊">
+        <div id="hud-floor" class="floor-title">第 1 層 · 苔蘚古墓</div>
+        <div id="hud-objective" class="floor-obj">探索地牢並擊倒紅石魔像王</div>
+      </section>
+
+      <nav class="hud-actions" aria-label="功能選單">
+        <button id="btn-open-bag" class="stone-btn" type="button" aria-label="開啟背包與附魔">
+          <span class="btn-ico" aria-hidden="true">🎒</span>
+          <span class="btn-lbl">裝備</span>
+        </button>
+        <button id="btn-open-coop" class="stone-btn" type="button" aria-label="多人連線開房或加入">
+          <span class="btn-ico" aria-hidden="true">🤝</span>
+          <span class="btn-lbl">連線</span>
+        </button>
+        <button id="btn-open-save" class="stone-btn" type="button" aria-label="存檔與存檔碼">
+          <span class="btn-ico" aria-hidden="true">💾</span>
+          <span class="btn-lbl">存檔</span>
+        </button>
+        <button id="btn-mute" class="stone-btn icon-only" type="button" aria-label="切換音效">🔊</button>
+        <button id="btn-fullscreen" class="stone-btn icon-only" type="button" aria-label="切換全螢幕">⛶</button>
+      </nav>
+    </header>
+
+    <!-- Boss Health Bar -->
+    <section id="boss-bar" class="boss-bar hidden" aria-live="polite">
+      <div class="boss-head">
+        <span id="boss-name">紅石魔像王</span>
+        <span id="boss-hp-num">390 / 390</span>
+      </div>
+      <div class="boss-track">
+        <div id="boss-hp-fill" class="boss-fill" style="width: 100%"></div>
+      </div>
+    </section>
+
+    <!-- Minimap & Squad list -->
+    <aside id="minimap-panel" aria-label="地牢小地圖">
+      <canvas id="minimap-canvas" width="112" height="112"></canvas>
+      <div id="squad-list" class="squad-list"></div>
+    </aside>
+
+    <!-- Toast Notifications -->
+    <div id="toast-stack" role="status" aria-live="polite"></div>
+
+    <!-- Touch & Action Controls -->
+    <div id="controls-layer">
+      <div id="joystick-zone" aria-label="虛擬搖桿移動區">
+        <div id="joystick-base">
+          <div id="joystick-knob"></div>
+        </div>
+        <span class="joy-hint">滑動移動</span>
+      </div>
+
+      <div id="action-cluster" aria-label="戰鬥動作按鈕">
+        <div class="skill-arc">
+          <button id="btn-art-0" class="act-btn skill-btn" type="button" aria-label="神器技能 1">
+            <span class="act-ico" id="art-0-ico">💚</span>
+            <span class="cd-mask" id="art-0-cd"></span>
+          </button>
+          <button id="btn-art-1" class="act-btn skill-btn" type="button" aria-label="神器技能 2">
+            <span class="act-ico" id="art-1-ico">⚡</span>
+            <span class="cd-mask" id="art-1-cd"></span>
+          </button>
+          <button id="btn-potion" class="act-btn potion-btn" type="button" aria-label="治療藥水">
+            <span class="act-ico">🧪</span>
+            <span class="cd-mask" id="potion-cd"></span>
+          </button>
+        </div>
+
+        <div class="combat-cluster">
+          <button id="btn-roll" class="act-btn roll-btn" type="button" aria-label="翻滾閃避">
+            <span class="act-ico">💨</span>
+            <span class="act-sub">翻滾</span>
+            <span class="cd-mask" id="roll-cd"></span>
+          </button>
+          <button id="btn-bow" class="act-btn bow-btn" type="button" aria-label="弓箭射擊">
+            <span class="act-ico">🏹</span>
+            <span class="act-sub">射箭</span>
+          </button>
+          <button id="btn-attack" class="act-btn attack-btn" type="button" aria-label="近戰攻擊">
+            <span class="act-ico">⚔️</span>
+            <span class="act-sub">斬擊</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Title / Quick Start Overlay -->
+    <section id="title-overlay" aria-label="方塊地牢開始畫面">
+      <div class="title-card">
+        <p class="eyebrow">VOXEL CO-OP ACTION RPG</p>
+        <h1 class="game-title">方塊地牢</h1>
+        <p class="title-sub">3D 方塊刷寶地下城 · 手機雙手觸控 · 4 位數房號連線 · 自動存檔 + 存檔碼</p>
+
+        <div class="profile-row">
+          <label class="field-group">
+            <span>勇者名稱</span>
+            <input id="input-hero-name" type="text" maxlength="14" value="方塊勇者" autocomplete="off">
+          </label>
+          <div class="color-picker" aria-label="選擇外觀配色">
+            <button type="button" class="swatch active" data-color="0" style="--sw:#3a8f63" aria-label="翡翠探險家"></button>
+            <button type="button" class="swatch" data-color="1" style="--sw:#c2482b" aria-label="烈焰騎士"></button>
+            <button type="button" class="swatch" data-color="2" style="--sw:#2e75b5" aria-label="海藍遊俠"></button>
+            <button type="button" class="swatch" data-color="3" style="--sw:#c99324" aria-label="黃金工匠"></button>
+          </div>
+        </div>
+
+        <div class="title-summary" id="title-save-summary">
+          讀取存檔中...
+        </div>
+
+        <div class="title-btn-grid">
+          <button id="btn-start-solo" class="primary-btn" type="button">⚔️ 單人進入地牢</button>
+          <button id="btn-title-coop" class="secondary-btn" type="button">🤝 連線開房 / 加入</button>
+          <button id="btn-title-save" class="ghost-btn" type="button">💾 匯入存檔碼</button>
+        </div>
+        <p class="controls-tip">手機：左下搖桿移動、右下斬擊/射箭/翻滾｜電腦：WASD + 空白斬擊 + K 射箭 + Shift 翻滾</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Native Dialog: Inventory, Enchantments & Artifacts -->
+  <dialog id="dlg-bag" closedby="any" aria-labelledby="dlg-bag-title">
+    <div class="dlg-head">
+      <h1 id="dlg-bag-title">🎒 裝備背包與附魔</h1>
+      <form method="dialog"><button class="close-btn" value="close" aria-label="關閉">✕</button></form>
+    </div>
+    <div class="dlg-body bag-layout">
+      <div class="bag-stats-bar" id="bag-stats-bar"></div>
+      <div class="slot-tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="weapon">⚔️ 武器</button>
+        <button type="button" class="tab-btn" data-tab="bow">🏹 遠程</button>
+        <button type="button" class="tab-btn" data-tab="armor">🛡️ 盔甲</button>
+        <button type="button" class="tab-btn" data-tab="artifacts">✨ 神器</button>
+      </div>
+      <div id="bag-content" class="bag-grid"></div>
+    </div>
+  </dialog>
+
+  <!-- Native Dialog: Method 1 + Method 2 Dual Save Manager -->
+  <dialog id="dlg-save" closedby="any" aria-labelledby="dlg-save-title">
+    <div class="dlg-head">
+      <h1 id="dlg-save-title">💾 存檔管理（自動存檔 + 存檔碼）</h1>
+      <form method="dialog"><button class="close-btn" value="close" aria-label="關閉">✕</button></form>
+    </div>
+    <div class="dlg-body save-body">
+      <div class="info-box">
+        <strong>方法一｜瀏覽器自動存檔：</strong><span id="save-auto-status">已啟用，每次撿裝、附魔與過關皆自動儲存於本機瀏覽器。</span>
+      </div>
+
+      <div class="save-section">
+        <h2>方法二｜匯出存檔碼（跨手機 / LINE 備份）</h2>
+        <textarea id="save-code-out" rows="3" readonly aria-label="目前的存檔碼"></textarea>
+        <div class="btn-row">
+          <button id="btn-copy-save" class="primary-btn sm" type="button">📋 一鍵複製存檔碼</button>
+          <button id="btn-download-save" class="secondary-btn sm" type="button">⬇️ 下載 .json 備份</button>
+        </div>
+      </div>
+
+      <div class="save-section">
+        <h2>匯入存檔碼還原進度</h2>
+        <textarea id="save-code-in" rows="3" placeholder="貼上 VD1. 開頭的存檔碼或 JSON 內容..."></textarea>
+        <div class="btn-row">
+          <button id="btn-import-save" class="primary-btn sm" type="button">📥 套用存檔碼</button>
+          <label class="secondary-btn sm file-label">
+            📂 選擇 .json 檔案
+            <input id="input-import-file" type="file" accept=".json,application/json,text/plain" hidden>
+          </label>
+          <button id="btn-reset-save" class="danger-btn sm" type="button">🗑️ 重置存檔</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Dialog: Co-op Multiplayer Room -->
+  <dialog id="dlg-coop" closedby="any" aria-labelledby="dlg-coop-title">
+    <div class="dlg-head">
+      <h1 id="dlg-coop-title">🤝 多人連線地牢（免費 P2P）</h1>
+      <form method="dialog"><button class="close-btn" value="close" aria-label="關閉">✕</button></form>
+    </div>
+    <div class="dlg-body coop-body">
+      <div id="coop-status-box" class="info-box">
+        目前為 <strong>單人模式</strong>。你可以當房主產生 4 位數房號，或輸入朋友房號直接加入（最多 4 人）。
+      </div>
+
+      <div id="coop-active-panel" class="save-section hidden">
+        <div class="room-code-display">
+          <span>房間代碼</span>
+          <strong id="coop-room-code">----</strong>
+        </div>
+        <div class="btn-row">
+          <button id="btn-copy-invite" class="primary-btn sm" type="button">🔗 複製邀請連結</button>
+          <button id="btn-leave-room" class="danger-btn sm" type="button">🚪 離開房間</button>
+        </div>
+      </div>
+
+      <div id="coop-setup-panel" class="coop-grid">
+        <div class="save-section">
+          <h2>建立房間（由你當房主）</h2>
+          <p class="muted-note">怪物 AI、血量與掉寶由房主統一判定。房主請保持網頁在前景避免斷線。</p>
+          <button id="btn-host-room" class="primary-btn" type="button">🏰 建立 4 位數房間</button>
+        </div>
+
+        <div class="save-section">
+          <h2>加入朋友的房間</h2>
+          <label class="field-group">
+            <span>輸入 4 位數字房號</span>
+            <input id="input-room-code" type="text" inputmode="numeric" maxlength="4" placeholder="例如 4829">
+          </label>
+          <button id="btn-join-room" class="secondary-btn" type="button">🚀 立即加入戰局</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Dialog: Floor Clear / Defeat Modal -->
+  <dialog id="dlg-result" aria-labelledby="dlg-result-title">
+    <div class="dlg-head">
+      <h1 id="dlg-result-title">地牢結算</h1>
+    </div>
+    <div class="dlg-body result-body">
+      <p id="result-desc"></p>
+      <div id="result-stats" class="result-stats"></div>
+      <div class="btn-row center">
+        <button id="btn-result-primary" class="primary-btn" type="button">繼續挑戰</button>
+        <button id="btn-result-bag" class="secondary-btn" type="button">整理裝備</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

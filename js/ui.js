@@ -1,0 +1,677 @@
+import { ARTIFACTS, ENCHANTMENTS, PLAYER_COLORS, RARITIES } from './config.js';
+import {
+  computePlayerStats,
+  createStarterSave,
+  exportSaveCode,
+  forgeUpgradeItem,
+  importSaveCode,
+  salvageItem,
+  upgradeItemEnchant,
+  writeLocalSave,
+  xpNeededForLevel,
+} from './storage.js';
+import { sfx } from './audio.js';
+
+export class UIManager {
+  constructor(actions) {
+    this.actions = actions;
+    this.activeTab = 'weapon';
+    this.el = {
+      titleOverlay: document.getElementById('title-overlay'),
+      inputHeroName: document.getElementById('input-hero-name'),
+      titleSummary: document.getElementById('title-save-summary'),
+      hudLevel: document.getElementById('hud-level'),
+      hudName: document.getElementById('hud-name'),
+      hudPower: document.getElementById('hud-power'),
+      hudHpFill: document.getElementById('hud-hp-fill'),
+      hudHpText: document.getElementById('hud-hp-text'),
+      hudXpFill: document.getElementById('hud-xp-fill'),
+      hudEmeralds: document.getElementById('hud-emeralds'),
+      hudEnch: document.getElementById('hud-ench'),
+      hudRoomPill: document.getElementById('hud-room-pill'),
+      hudFloor: document.getElementById('hud-floor'),
+      hudObjective: document.getElementById('hud-objective'),
+      bossBar: document.getElementById('boss-bar'),
+      bossName: document.getElementById('boss-name'),
+      bossHpNum: document.getElementById('boss-hp-num'),
+      bossHpFill: document.getElementById('boss-hp-fill'),
+      floatingLayer: document.getElementById('floating-layer'),
+      toastStack: document.getElementById('toast-stack'),
+      minimap: document.getElementById('minimap-canvas'),
+      squadList: document.getElementById('squad-list'),
+      dlgBag: document.getElementById('dlg-bag'),
+      dlgSave: document.getElementById('dlg-save'),
+      dlgCoop: document.getElementById('dlg-coop'),
+      dlgResult: document.getElementById('dlg-result'),
+      bagStats: document.getElementById('bag-stats-bar'),
+      bagContent: document.getElementById('bag-content'),
+      saveCodeOut: document.getElementById('save-code-out'),
+      saveCodeIn: document.getElementById('save-code-in'),
+      coopStatusBox: document.getElementById('coop-status-box'),
+      coopActivePanel: document.getElementById('coop-active-panel'),
+      coopSetupPanel: document.getElementById('coop-setup-panel'),
+      coopRoomCode: document.getElementById('coop-room-code'),
+      inputRoomCode: document.getElementById('input-room-code'),
+      resultTitle: document.getElementById('dlg-result-title'),
+      resultDesc: document.getElementById('result-desc'),
+      resultStats: document.getElementById('result-stats'),
+      btnResultPrimary: document.getElementById('btn-result-primary'),
+      btnMute: document.getElementById('btn-mute'),
+      art0Ico: document.getElementById('art-0-ico'),
+      art1Ico: document.getElementById('art-1-ico'),
+      art0Cd: document.getElementById('art-0-cd'),
+      art1Cd: document.getElementById('art-1-cd'),
+      potionCd: document.getElementById('potion-cd'),
+      rollCd: document.getElementById('roll-cd'),
+    };
+
+    this._installDialogLightDismissFallback();
+    this._bindButtons();
+  }
+
+  // Fallback for browsers without native <dialog closedby="any">
+  _installDialogLightDismissFallback() {
+    if ('closedBy' in HTMLDialogElement.prototype) return;
+    const isOutside = (e, dialog) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+      let pressedOutside = false;
+      dialog.addEventListener('pointerdown', (e) => {
+        pressedOutside = isOutside(e, dialog);
+      });
+      dialog.addEventListener('pointerup', (e) => {
+        if (pressedOutside && isOutside(e, dialog)) dialog.close();
+      });
+    }
+  }
+
+  _bindButtons() {
+    document.getElementById('btn-start-solo').addEventListener('click', () => {
+      sfx.click();
+      this._commitHeroProfile();
+      this.hideTitle();
+      this.actions.onStartSolo();
+    });
+
+    document.getElementById('btn-title-coop').addEventListener('click', () => {
+      sfx.click();
+      this._commitHeroProfile();
+      this.openCoop();
+    });
+
+    document.getElementById('btn-title-save').addEventListener('click', () => {
+      sfx.click();
+      this.openSave();
+    });
+
+    document.querySelectorAll('.swatch').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sfx.click();
+        const idx = Number(btn.dataset.color) || 0;
+        this.setSelectedColor(idx);
+        this.actions.onUpdateProfile(this.el.inputHeroName.value, idx);
+      });
+    });
+
+    this.el.inputHeroName.addEventListener('change', () => {
+      this._commitHeroProfile();
+    });
+
+    document.getElementById('btn-open-bag').addEventListener('click', () => {
+      sfx.click();
+      this.openBag();
+    });
+
+    document.getElementById('btn-open-coop').addEventListener('click', () => {
+      sfx.click();
+      this.openCoop();
+    });
+
+    document.getElementById('btn-open-save').addEventListener('click', () => {
+      sfx.click();
+      this.openSave();
+    });
+
+    this.el.btnMute.addEventListener('click', () => {
+      this.actions.onToggleMute();
+    });
+
+    document.getElementById('btn-fullscreen').addEventListener('click', () => {
+      sfx.click();
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {
+          this.toast('瀏覽器不支援直接全螢幕，可「加到主畫面」全螢幕遊玩');
+        });
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+
+    // Bag tabs
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sfx.click();
+        this.activeTab = btn.dataset.tab;
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        this.renderBag(this.actions.getSave());
+      });
+    });
+
+    // Save code buttons
+    document.getElementById('btn-copy-save').addEventListener('click', async () => {
+      sfx.click();
+      const code = this.el.saveCodeOut.value;
+      try {
+        await navigator.clipboard.writeText(code);
+        this.toast('存檔碼已複製！可貼到 LINE 記事本備份', 'good');
+      } catch {
+        this.el.saveCodeOut.select();
+        document.execCommand('copy');
+        this.toast('存檔碼已選取複製', 'good');
+      }
+    });
+
+    document.getElementById('btn-download-save').addEventListener('click', () => {
+      sfx.click();
+      const save = this.actions.getSave();
+      const blob = new Blob([JSON.stringify(save, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `voxel-dungeons-lv${save.level}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      this.toast('已下載 .json 存檔備份', 'good');
+    });
+
+    document.getElementById('btn-import-save').addEventListener('click', () => {
+      sfx.click();
+      const raw = this.el.saveCodeIn.value;
+      if (!raw.trim()) {
+        this.toast('請先貼上存檔碼', 'warn');
+        return;
+      }
+      try {
+        const imported = importSaveCode(raw);
+        writeLocalSave(imported);
+        this.actions.onApplySave(imported);
+        this.el.saveCodeIn.value = '';
+        this.el.saveCodeOut.value = exportSaveCode(imported);
+        this.toast(`存檔匯入成功！歡迎回來，${imported.name} (Lv.${imported.level})`, 'good');
+      } catch (err) {
+        this.toast(err.message || '存檔碼無效', 'warn');
+      }
+    });
+
+    document.getElementById('input-import-file').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const imported = importSaveCode(text);
+        writeLocalSave(imported);
+        this.actions.onApplySave(imported);
+        this.el.saveCodeOut.value = exportSaveCode(imported);
+        this.toast(`已從檔案還原 ${imported.name} (Lv.${imported.level})`, 'good');
+      } catch (err) {
+        this.toast(err.message || '檔案格式錯誤', 'warn');
+      }
+      e.target.value = '';
+    });
+
+    document.getElementById('btn-reset-save').addEventListener('click', () => {
+      if (!window.confirm('確定要清空本機存檔並從 Lv.1 重新開始嗎？建議先複製存檔碼備份！')) return;
+      const fresh = createStarterSave(this.el.inputHeroName.value || '方塊勇者');
+      writeLocalSave(fresh);
+      this.actions.onApplySave(fresh);
+      this.el.saveCodeOut.value = exportSaveCode(fresh);
+      this.toast('已重置為全新角色存檔', 'warn');
+    });
+
+    // Co-op buttons
+    document.getElementById('btn-host-room').addEventListener('click', async () => {
+      sfx.click();
+      this._commitHeroProfile();
+      await this.actions.onHostRoom();
+    });
+
+    document.getElementById('btn-join-room').addEventListener('click', async () => {
+      sfx.click();
+      this._commitHeroProfile();
+      await this.actions.onJoinRoom(this.el.inputRoomCode.value);
+    });
+
+    document.getElementById('btn-copy-invite').addEventListener('click', async () => {
+      sfx.click();
+      const code = this.el.coopRoomCode.textContent;
+      const url = `${window.location.origin}${window.location.pathname}?room=${code}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        this.toast(`邀請連結已複製（房號 ${code}），丟給朋友點開就能連！`, 'good');
+      } catch {
+        this.toast(`房號：${code}（可手動分享網址）`);
+      }
+    });
+
+    document.getElementById('btn-leave-room').addEventListener('click', () => {
+      sfx.click();
+      this.actions.onLeaveRoom();
+    });
+
+    document.getElementById('btn-result-bag').addEventListener('click', () => {
+      sfx.click();
+      this.el.dlgResult.close();
+      this.openBag();
+    });
+  }
+
+  _commitHeroProfile() {
+    const activeSwatch = document.querySelector('.swatch.active');
+    const colorIdx = Number(activeSwatch?.dataset.color) || 0;
+    this.actions.onUpdateProfile(this.el.inputHeroName.value, colorIdx);
+  }
+
+  setSelectedColor(idx) {
+    document.querySelectorAll('.swatch').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.color) === idx);
+    });
+  }
+
+  syncTitleProfile(save, inviteRoom = '') {
+    this.el.inputHeroName.value = save.name;
+    this.setSelectedColor(save.colorIdx);
+    const stats = computePlayerStats(save);
+    let summary = `本機自動存檔：Lv.${save.level} · 戰力 ${stats.powerScore} · 綠寶石 ${save.emeralds} · 最高通關第 ${save.highestFloor} 層`;
+    if (inviteRoom) {
+      this.el.inputRoomCode.value = inviteRoom;
+      summary += ` ｜ 偵測到邀請房號 ${inviteRoom}，按「連線開房 / 加入」直接入隊！`;
+    }
+    this.el.titleSummary.textContent = summary;
+  }
+
+  hideTitle() {
+    this.el.titleOverlay.classList.add('hidden');
+  }
+
+  openBag() {
+    this.renderBag(this.actions.getSave());
+    if (!this.el.dlgBag.open) this.el.dlgBag.showModal();
+  }
+
+  openSave() {
+    const save = this.actions.getSave();
+    this.el.saveCodeOut.value = exportSaveCode(save);
+    if (!this.el.dlgSave.open) this.el.dlgSave.showModal();
+  }
+
+  openCoop() {
+    if (!this.el.dlgCoop.open) this.el.dlgCoop.showModal();
+  }
+
+  closeAllDialogs() {
+    [this.el.dlgBag, this.el.dlgSave, this.el.dlgCoop, this.el.dlgResult].forEach((d) => {
+      if (d.open) d.close();
+    });
+  }
+
+  toast(msg, tone = '') {
+    const node = document.createElement('div');
+    node.className = `toast ${tone}`;
+    node.textContent = msg;
+    this.el.toastStack.appendChild(node);
+    setTimeout(() => {
+      node.remove();
+    }, 3200);
+  }
+
+  updateHud(save, hp, maxHp, floor, biomeName, objective, cooldowns) {
+    const stats = computePlayerStats(save);
+    this.el.hudLevel.textContent = `Lv.${save.level}`;
+    this.el.hudName.textContent = save.name;
+    this.el.hudPower.textContent = `戰力 ${stats.powerScore}`;
+
+    const hpPct = Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100));
+    this.el.hudHpFill.style.width = `${hpPct}%`;
+    this.el.hudHpText.textContent = `${Math.ceil(hp)} / ${Math.ceil(maxHp)}`;
+
+    const need = xpNeededForLevel(save.level);
+    this.el.hudXpFill.style.width = `${Math.min(100, (save.xp / need) * 100)}%`;
+
+    this.el.hudEmeralds.textContent = save.emeralds;
+    this.el.hudEnch.textContent = save.enchantPoints;
+    this.el.hudFloor.textContent = `第 ${floor} 層 · ${biomeName}`;
+    this.el.hudObjective.textContent = objective;
+    this.el.btnMute.textContent = save.muted ? '🔇' : '🔊';
+
+    const art0 = ARTIFACTS[save.equipped.artifacts[0]] || ARTIFACTS.totem;
+    const art1 = ARTIFACTS[save.equipped.artifacts[1]] || ARTIFACTS.shockwave;
+    this.el.art0Ico.textContent = art0.icon;
+    this.el.art1Ico.textContent = art1.icon;
+
+    const setCd = (el, val) => {
+      if (val > 0.05) {
+        el.textContent = val >= 1 ? Math.ceil(val) : val.toFixed(1);
+        el.classList.add('active');
+      } else {
+        el.textContent = '';
+        el.classList.remove('active');
+      }
+    };
+
+    if (cooldowns) {
+      setCd(this.el.art0Cd, cooldowns.art0);
+      setCd(this.el.art1Cd, cooldowns.art1);
+      setCd(this.el.potionCd, cooldowns.potion);
+      setCd(this.el.rollCd, cooldowns.roll);
+    }
+  }
+
+  updateCoopStatus(mode, roomCode, squadMembers) {
+    if (mode === 'solo') {
+      this.el.hudRoomPill.textContent = '單人離線';
+      this.el.hudRoomPill.classList.remove('online');
+      this.el.coopActivePanel.classList.add('hidden');
+      this.el.coopSetupPanel.classList.remove('hidden');
+      this.el.coopStatusBox.innerHTML =
+        '目前為 <strong>單人模式</strong>。你可以當房主產生 4 位數房號，或輸入朋友房號直接加入（最多 4 人）。';
+    } else {
+      const role = mode === 'host' ? '房主' : '隊友';
+      this.el.hudRoomPill.textContent = `${role} #${roomCode} (${squadMembers.length}人)`;
+      this.el.hudRoomPill.classList.add('online');
+      this.el.coopRoomCode.textContent = roomCode;
+      this.el.coopActivePanel.classList.remove('hidden');
+      this.el.coopSetupPanel.classList.add('hidden');
+      this.el.coopStatusBox.innerHTML =
+        mode === 'host'
+          ? `已開啟房間 <strong>#${roomCode}</strong>（你是房主）。目前線上有 <strong>${squadMembers.length}</strong> 位勇者。`
+          : `已連線至房間 <strong>#${roomCode}</strong>。裝備與綠寶石會自動存入你的手機本機存檔。`;
+    }
+
+    this.el.squadList.innerHTML = squadMembers
+      .map((m) => {
+        const hex = (PLAYER_COLORS[m.colorIdx % PLAYER_COLORS.length]?.tunic ?? 0x3a8f63)
+          .toString(16)
+          .padStart(6, '0');
+        return `<div class="squad-chip"><span class="squad-dot" style="background:#${hex}"></span><span>${m.name}</span><span>${Math.max(0, Math.ceil(m.hp))}♥</span></div>`;
+      })
+      .join('');
+  }
+
+  updateBossBar(boss) {
+    if (!boss || boss.hp <= 0) {
+      this.el.bossBar.classList.add('hidden');
+      return;
+    }
+    this.el.bossBar.classList.remove('hidden');
+    this.el.bossName.textContent = boss.name;
+    this.el.bossHpNum.textContent = `${Math.ceil(boss.hp)} / ${boss.maxHp}`;
+    this.el.bossHpFill.style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
+  }
+
+  spawnFloatingText(screenX, screenY, text, cls = '') {
+    const span = document.createElement('span');
+    span.className = `float-num ${cls}`;
+    span.textContent = text;
+    span.style.left = `${screenX}px`;
+    span.style.top = `${screenY}px`;
+    this.el.floatingLayer.appendChild(span);
+    setTimeout(() => span.remove(), 860);
+  }
+
+  drawMinimap(dungeon, players, enemies, chests, portalOpen) {
+    const canvas = this.el.minimap;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const sx = w / dungeon.width;
+    const sy = h / dungeon.height;
+
+    for (let y = 0; y < dungeon.height; y++) {
+      for (let x = 0; x < dungeon.width; x++) {
+        const c = dungeon.grid[y][x];
+        if (c === 1) {
+          ctx.fillStyle = '#4f4942';
+          ctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
+        } else if (c === 2) {
+          ctx.fillStyle = '#2d2824';
+          ctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
+        }
+      }
+    }
+
+    // Chests
+    chests.forEach((ch) => {
+      if (ch.opened) return;
+      ctx.fillStyle = '#f5c242';
+      ctx.fillRect((ch.x / 2) * sx - 2, (ch.z / 2) * sy - 2, 4, 4);
+    });
+
+    // Portal
+    if (portalOpen) {
+      ctx.fillStyle = '#38ff95';
+      ctx.fillRect((dungeon.portalPos.x / 2) * sx - 3, (dungeon.portalPos.z / 2) * sy - 3, 6, 6);
+    }
+
+    // Enemies
+    enemies.forEach((en) => {
+      if (en.hp <= 0) return;
+      ctx.fillStyle = en.isBoss ? '#ff3b1f' : '#d96b59';
+      const sz = en.isBoss ? 5 : 2.5;
+      ctx.fillRect((en.x / 2) * sx - sz / 2, (en.z / 2) * sy - sz / 2, sz, sz);
+    });
+
+    // Players
+    players.forEach((pl) => {
+      ctx.fillStyle = pl.isLocal ? '#63ffa2' : '#57c4ff';
+      ctx.fillRect((pl.x / 2) * sx - 2.5, (pl.z / 2) * sy - 2.5, 5, 5);
+    });
+  }
+
+  renderBag(save) {
+    const stats = computePlayerStats(save);
+    this.el.bagStats.innerHTML = `
+      <span>⚔️ 近戰 <strong>${stats.meleeDamage}</strong></span>
+      <span>🏹 遠程 <strong>${stats.bowDamage}</strong></span>
+      <span>❤️ 血量 <strong>${stats.maxHp}</strong></span>
+      <span>🛡️ 減傷 <strong>${Math.round(stats.damageReduction * 100)}%</strong></span>
+      <span>💎 綠寶石 <strong>${save.emeralds}</strong></span>
+      <span>✨ 附魔點 <strong>${save.enchantPoints}</strong></span>
+    `;
+
+    if (this.activeTab === 'artifacts') {
+      const equippedArts = save.equipped.artifacts;
+      this.el.bagContent.innerHTML = Object.values(ARTIFACTS)
+        .map((art) => {
+          const slotIdx = equippedArts.indexOf(art.id);
+          return `
+            <article class="item-card ${slotIdx >= 0 ? 'equipped' : ''}">
+              <div class="item-head">
+                <span class="item-name">${art.icon} ${art.name}</span>
+                <span class="item-power">CD ${art.cooldown}s</span>
+              </div>
+              <p class="item-meta">${art.desc}</p>
+              <div class="item-actions">
+                <button class="primary-btn sm" data-equip-art="${art.id}" data-slot="0" type="button">
+                  ${slotIdx === 0 ? '✅ 槽位 1' : '裝至槽位 1'}
+                </button>
+                <button class="secondary-btn sm" data-equip-art="${art.id}" data-slot="1" type="button">
+                  ${slotIdx === 1 ? '✅ 槽位 2' : '裝至槽位 2'}
+                </button>
+              </div>
+            </article>
+          `;
+        })
+        .join('');
+
+      this.el.bagContent.querySelectorAll('[data-equip-art]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sfx.click();
+          const artId = btn.dataset.equipArt;
+          const slot = Number(btn.dataset.slot);
+          const otherSlot = slot === 0 ? 1 : 0;
+          if (save.equipped.artifacts[otherSlot] === artId) {
+            save.equipped.artifacts[otherSlot] = save.equipped.artifacts[slot];
+          }
+          save.equipped.artifacts[slot] = artId;
+          writeLocalSave(save);
+          this.actions.onEquipmentChanged();
+          this.renderBag(save);
+        });
+      });
+      return;
+    }
+
+    const items = save.inventory
+      .filter((it) => it.slot === this.activeTab)
+      .sort((a, b) => {
+        const aEq = save.equipped[a.slot] === a.id ? 1 : 0;
+        const bEq = save.equipped[b.slot] === b.id ? 1 : 0;
+        if (aEq !== bEq) return bEq - aEq;
+        return b.power - a.power;
+      });
+
+    this.el.bagContent.innerHTML = items
+      .map((item) => {
+        const isEq = save.equipped[item.slot] === item.id;
+        const rarity = RARITIES[item.rarity] || RARITIES.common;
+        const forgeCost = Math.round(18 + item.power * 1.35);
+
+        const enchRows = (item.enchants || [])
+          .map((e, idx) => {
+            const def = ENCHANTMENTS[e.id];
+            if (!def) return '';
+            const nextCost = e.tier + 1;
+            const stars = e.tier > 0 ? '★'.repeat(e.tier) : '未啟動';
+            return `
+              <div class="ench-row" title="${def.desc}">
+                <span>${def.icon} ${def.name} <small>(${stars})</small></span>
+                <button class="ench-btn" type="button" data-ench-item="${item.id}" data-ench-idx="${idx}" ${
+                  e.tier >= 3 || save.enchantPoints < nextCost ? 'disabled' : ''
+                }>
+                  ${e.tier >= 3 ? '滿階' : `附魔 (${nextCost}✨)`}
+                </button>
+              </div>
+            `;
+          })
+          .join('');
+
+        return `
+          <article class="item-card ${isEq ? 'equipped' : ''}">
+            <div class="item-head">
+              <span class="item-name rarity-${item.rarity}">${item.name}</span>
+              <span class="item-power">${rarity.label} · 力量 ${item.power}</span>
+            </div>
+            <div class="ench-list">${enchRows}</div>
+            <div class="item-actions">
+              ${
+                isEq
+                  ? `<span class="res-pill emerald-pill">✅ 已裝備</span>`
+                  : `<button class="primary-btn sm" type="button" data-equip-id="${item.id}">裝備</button>`
+              }
+              <button class="secondary-btn sm" type="button" data-forge-id="${item.id}">
+                🔨 強化 (${forgeCost}💎)
+              </button>
+              ${
+                isEq
+                  ? ''
+                  : `<button class="danger-btn sm" type="button" data-salvage-id="${item.id}">拆解</button>`
+              }
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+
+    this.el.bagContent.querySelectorAll('[data-equip-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sfx.click();
+        const item = save.inventory.find((i) => i.id === btn.dataset.equipId);
+        if (!item) return;
+        save.equipped[item.slot] = item.id;
+        writeLocalSave(save);
+        this.actions.onEquipmentChanged();
+        this.renderBag(save);
+        this.toast(`已裝備 ${item.name}`, 'good');
+      });
+    });
+
+    this.el.bagContent.querySelectorAll('[data-ench-item]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = upgradeItemEnchant(save, btn.dataset.enchItem, Number(btn.dataset.enchIdx));
+        if (res.ok) {
+          sfx.loot('rare');
+          this.actions.onEquipmentChanged();
+          this.renderBag(save);
+          this.toast('附魔強化成功！', 'good');
+        } else {
+          this.toast(res.reason, 'warn');
+        }
+      });
+    });
+
+    this.el.bagContent.querySelectorAll('[data-forge-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = forgeUpgradeItem(save, btn.dataset.forgeId);
+        if (res.ok) {
+          sfx.loot('common');
+          this.actions.onEquipmentChanged();
+          this.renderBag(save);
+          this.toast('鐵匠強化完成，力量 +5！', 'good');
+        } else {
+          this.toast(res.reason, 'warn');
+        }
+      });
+    });
+
+    this.el.bagContent.querySelectorAll('[data-salvage-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = salvageItem(save, btn.dataset.salvageId);
+        if (res.ok) {
+          sfx.emerald();
+          this.actions.onEquipmentChanged();
+          this.renderBag(save);
+          const refundText = res.pointRefund > 0 ? `，返還 ${res.pointRefund}✨` : '';
+          this.toast(`拆解獲得 ${res.emeraldGain}💎${refundText}`, 'good');
+        } else {
+          this.toast(res.reason, 'warn');
+        }
+      });
+    });
+  }
+
+  showResultModal({ victory, floor, kills, emeralds, isClient, onContinue }) {
+    this.el.resultTitle.textContent = victory ? `🏆 第 ${floor} 層攻略成功！` : '💀 勇者倒下了';
+    this.el.resultDesc.textContent = victory
+      ? isClient
+        ? '你與房主成功擊倒紅石魔像王！等待房主開啟下一層地牢。'
+        : '紅石魔像王已化作碎石，更深層的地牢正等著你——怪物更強、掉落神裝機率更高！'
+      : '別擔心！你在這趟冒險中拿到的綠寶石與裝備都已自動存檔，調整裝備再戰吧。';
+
+    this.el.resultStats.innerHTML = `
+      <div class="stat-tile">目前層數<strong>第 ${floor} 層</strong></div>
+      <div class="stat-tile">本層擊殺<strong>${kills} 隻</strong></div>
+      <div class="stat-tile">本層收穫<strong>${emeralds} 💎</strong></div>
+      <div class="stat-tile">自動存檔<strong>✅ 已保存</strong></div>
+    `;
+
+    this.el.btnResultPrimary.textContent = victory
+      ? isClient
+        ? '關閉並等待房主'
+        : `前往第 ${floor + 1} 層`
+      : '原地復活重試本層';
+
+    this.el.btnResultPrimary.onclick = () => {
+      sfx.click();
+      this.el.dlgResult.close();
+      onContinue();
+    };
+
+    if (!this.el.dlgResult.open) {
+      this.el.dlgResult.showModal();
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "方塊地牢 Voxel Dungeons",
+  "short_name": "方塊地牢",
+  "description": "3D 方塊體素風多人連線刷寶地下城",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#171412",
+  "theme_color": "#1c1815",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23231d19'/%3E%3Crect x='10' y='10' width='44' height='44' fill='%233d6b47'/%3E%3Crect x='10' y='24' width='44' height='30' fill='%236b5442'/%3E%3Crect x='24' y='18' width='16' height='16' fill='%2338d67a'/%3E%3Crect x='28' y='22' width='8' height='8' fill='%23a6ffd0'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    }
+  ]
+}
