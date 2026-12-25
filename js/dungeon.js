@@ -398,36 +398,79 @@ export function generateDungeonData(seed, floor = 1) {
   // Rich enemy waves across all rooms (~58+ enemies + Secret Vault guards + Boss)
   const rawEnemies = [];
   const scaleAdd = Math.min(6, Math.floor((floor - 1) * 1.1));
+  const pickRoomSpot = (room) => {
+    let ex = room.cx * TILE_SIZE;
+    let ez = room.cy * TILE_SIZE;
+    for (let tries = 0; tries < 16; tries++) {
+      const gx = Math.floor(room.x + 1 + rand() * (room.w - 2));
+      const gy = Math.floor(room.y + 1 + rand() * (room.h - 2));
+      const cell = rawGrid[gy]?.[gx];
+      if (cell === 1 || cell === 6 || cell === 8) {
+        ex = (gx + 0.5) * TILE_SIZE;
+        ez = (gy + 0.5) * TILE_SIZE;
+        break;
+      }
+    }
+    return { x: ex, z: ez };
+  };
+
+  const addSpecificMobs = (room, typeList) => {
+    typeList.forEach((type) => {
+      const pos = pickRoomSpot(room);
+      rawEnemies.push({ type, x: pos.x, z: pos.z, roomId: room.id });
+    });
+  };
+
   const addRoomMobs = (room, count, pool) => {
     for (let i = 0; i < count; i++) {
-      let ex = room.cx * TILE_SIZE;
-      let ez = room.cy * TILE_SIZE;
-      for (let tries = 0; tries < 16; tries++) {
-        const gx = Math.floor(room.x + 1 + rand() * (room.w - 2));
-        const gy = Math.floor(room.y + 1 + rand() * (room.h - 2));
-        const cell = rawGrid[gy]?.[gx];
-        if (cell === 1 || cell === 6 || cell === 8) {
-          ex = (gx + 0.5) * TILE_SIZE;
-          ez = (gy + 0.5) * TILE_SIZE;
-          break;
-        }
-      }
+      const pos = pickRoomSpot(room);
       const type = pool[Math.floor(rand() * pool.length)];
-      rawEnemies.push({ type, x: ex, z: ez, roomId: room.id });
+      rawEnemies.push({ type, x: pos.x, z: pos.z, roomId: room.id });
     }
   };
 
-  rawRooms.forEach((rm) => {
+  // Tactical RPG class squads so every room plays like a mini party battle!
+  const squadArchetypes = [
+    {
+      // Phalanx & Support: Tank + Crossbowmen + Priest healer
+      core: ['shield_guard', 'priest', 'crossbow_pillager'],
+      fill: ['zombie', 'skeleton', 'crossbow_pillager', 'shield_guard'],
+    },
+    {
+      // Arcane Coven: Fire Mage + Frost Mage + Shield Guard
+      core: ['pyromancer', 'frost_mage', 'shield_guard'],
+      fill: ['skeleton', 'pyromancer', 'frost_mage', 'zombie'],
+    },
+    {
+      // Undead Legion: Necromancer + Boomer + Skeleton Archers
+      core: ['necromancer', 'boomer', 'skeleton'],
+      fill: ['zombie', 'skeleton', 'boomer', 'necromancer'],
+    },
+    {
+      // Blood & Shadow Raiding Party: Berserker + Assassin + Priest
+      core: ['berserker', 'assassin', 'priest'],
+      fill: ['berserker', 'assassin', 'crossbow_pillager', 'zombie'],
+    },
+  ];
+
+  rawRooms.forEach((rm, idx) => {
     if (rm.id === 0) return;
     if (rm.id === 8) {
+      // Boss Arena: Golem Boss + Royal Classed Retinue
       rawEnemies.push({ type: 'golem_boss', x: rm.cx * TILE_SIZE, z: rm.cy * TILE_SIZE, roomId: rm.id });
-      addRoomMobs(rm, 6 + Math.min(4, floor), ['skeleton', 'zombie', 'boomer']);
+      addSpecificMobs(rm, ['shield_guard', 'priest', 'pyromancer']);
+      addRoomMobs(rm, 4 + Math.min(4, floor), ['crossbow_pillager', 'berserker', 'frost_mage', 'boomer', 'assassin']);
     } else if (rm.id === 9) {
-      addRoomMobs(rm, 4, ['skeleton', 'boomer']);
+      // Secret Golden Vault: Elite Treasure Guard Squad!
+      addSpecificMobs(rm, ['shield_guard', 'assassin', 'pyromancer', 'priest', 'berserker']);
     } else if (rm.type === 'hub') {
-      addRoomMobs(rm, 9 + scaleAdd, ['zombie', 'skeleton', 'boomer']);
+      // Grand Crossroads: Full mixed RPG warband
+      addSpecificMobs(rm, ['shield_guard', 'berserker', 'pyromancer', 'priest', 'necromancer']);
+      addRoomMobs(rm, 4 + scaleAdd, ['zombie', 'skeleton', 'crossbow_pillager', 'assassin', 'frost_mage', 'boomer']);
     } else {
-      addRoomMobs(rm, 6 + Math.floor(scaleAdd * 0.8), ['zombie', 'skeleton', 'boomer']);
+      const sq = squadArchetypes[(idx + Math.floor(rand() * squadArchetypes.length)) % squadArchetypes.length];
+      addSpecificMobs(rm, sq.core);
+      addRoomMobs(rm, 3 + Math.floor(scaleAdd * 0.8), sq.fill);
     }
   });
 

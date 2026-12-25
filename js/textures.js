@@ -236,6 +236,97 @@ export function getFaceTexture(skinHex, eyeColor = '#1c1816', hairHex = '#3b2416
       ctx.fillStyle = '#211c1b';
       ctx.fillRect(6, 11, 1, 2);
       ctx.fillRect(9, 11, 1, 2);
+    } else if (style === 'pillager') {
+      // Stern furrowed unibrow & pillager scowl
+      ctx.fillStyle = '#2b2829';
+      ctx.fillRect(1, 5, 14, 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(2, 7, 4, 2);
+      ctx.fillRect(10, 7, 4, 2);
+      ctx.fillStyle = '#2b7a5e';
+      ctx.fillRect(4, 7, 2, 2);
+      ctx.fillRect(10, 7, 2, 2);
+      ctx.fillStyle = shiftColor(skinStr, -0.16);
+      ctx.fillRect(6, 9, 4, 4);
+      ctx.fillStyle = '#332d2c';
+      ctx.fillRect(5, 13, 6, 1);
+    } else if (style === 'berserker') {
+      // War paint & furious crimson glowing eyes
+      ctx.fillStyle = '#3b1512';
+      ctx.fillRect(0, 0, 16, 4);
+      ctx.fillStyle = '#ff3824';
+      ctx.fillRect(2, 6, 4, 2);
+      ctx.fillRect(10, 6, 4, 2);
+      ctx.fillStyle = '#ffe27a';
+      ctx.fillRect(3, 6, 2, 1);
+      ctx.fillRect(11, 6, 2, 1);
+      ctx.fillStyle = '#210e0d';
+      ctx.fillRect(3, 11, 10, 3);
+      ctx.fillStyle = '#f2eadc';
+      ctx.fillRect(4, 11, 2, 2);
+      ctx.fillRect(10, 11, 2, 2);
+    } else if (style === 'assassin') {
+      // Ninja mask with razor-sharp glowing violet eyes
+      ctx.fillStyle = '#14111c';
+      ctx.fillRect(0, 0, 16, 16);
+      ctx.fillStyle = '#2d243b';
+      ctx.fillRect(1, 5, 14, 5);
+      ctx.fillStyle = '#c46bff';
+      ctx.fillRect(2, 7, 4, 2);
+      ctx.fillRect(10, 7, 4, 2);
+      ctx.fillStyle = '#f4d9ff';
+      ctx.fillRect(4, 7, 1, 1);
+      ctx.fillRect(11, 7, 1, 1);
+    } else if (style === 'mage') {
+      // Hood shadow + blazing ember eyes + beard
+      ctx.fillStyle = '#3b100e';
+      ctx.fillRect(0, 0, 16, 5);
+      ctx.fillStyle = '#ff7b29';
+      ctx.fillRect(3, 7, 3, 2);
+      ctx.fillRect(10, 7, 3, 2);
+      ctx.fillStyle = '#fff0a3';
+      ctx.fillRect(4, 7, 1, 1);
+      ctx.fillRect(11, 7, 1, 1);
+      ctx.fillStyle = '#cfc5b8';
+      ctx.fillRect(3, 12, 10, 4);
+    } else if (style === 'frost') {
+      // Frosted veil + icy cyan eyes
+      ctx.fillStyle = '#16354d';
+      ctx.fillRect(0, 0, 16, 5);
+      ctx.fillStyle = '#6beeff';
+      ctx.fillRect(2, 7, 4, 2);
+      ctx.fillRect(10, 7, 4, 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(3, 7, 2, 1);
+      ctx.fillRect(11, 7, 2, 1);
+      ctx.fillStyle = '#2b5878';
+      ctx.fillRect(4, 12, 8, 2);
+    } else if (style === 'priest') {
+      // Ritual markings + glowing emerald eyes
+      ctx.fillStyle = '#d9a845';
+      ctx.fillRect(6, 2, 4, 3);
+      ctx.fillStyle = '#261438';
+      ctx.fillRect(2, 6, 4, 3);
+      ctx.fillRect(10, 6, 4, 3);
+      ctx.fillStyle = '#52ff9b';
+      ctx.fillRect(3, 7, 2, 1);
+      ctx.fillRect(11, 7, 2, 1);
+      ctx.fillStyle = '#40344a';
+      ctx.fillRect(5, 12, 6, 2);
+    } else if (style === 'necromancer') {
+      // Dark hooded skull with violet soulfire sockets
+      ctx.fillStyle = '#12181c';
+      ctx.fillRect(0, 0, 16, 4);
+      ctx.fillRect(0, 0, 2, 16);
+      ctx.fillRect(14, 0, 2, 16);
+      ctx.fillStyle = '#0d0b14';
+      ctx.fillRect(3, 6, 4, 4);
+      ctx.fillRect(9, 6, 4, 4);
+      ctx.fillStyle = '#c46bff';
+      ctx.fillRect(4, 7, 2, 2);
+      ctx.fillRect(10, 7, 2, 2);
+      ctx.fillStyle = '#1a2024';
+      ctx.fillRect(4, 12, 8, 2);
     }
   });
 

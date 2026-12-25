@@ -2,6 +2,8 @@ import {
   ARTIFACTS,
   CONSUMABLES,
   ENCHANTMENTS,
+  ENEMY_ROLES,
+  ENEMY_TYPES,
   EQUIP_SLOTS,
   PLAYER_COLORS,
   RARITIES,
@@ -666,8 +668,11 @@ export class UIManager {
 
     enemies.forEach((en) => {
       if (en.hp <= 0) return;
-      ctx.fillStyle = en.isBoss ? '#ff3b1f' : '#d96b59';
-      const sz = en.isBoss ? 5 : 2.2;
+      const cfg = ENEMY_TYPES[en.type];
+      const role = cfg ? ENEMY_ROLES[cfg.role] : null;
+      ctx.fillStyle = en.isBoss ? '#ff3b1f' : role?.mapColor || '#d96b59';
+      const isSpecial = Boolean(cfg?.healer || cfg?.summoner || cfg?.role === 'tank');
+      const sz = en.isBoss ? 5 : isSpecial ? 3.0 : 2.2;
       ctx.fillRect((en.x / 2) * sx - sz / 2, (en.z / 2) * sy - sz / 2, sz, sz);
     });
 

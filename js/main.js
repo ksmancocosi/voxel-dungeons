@@ -13,7 +13,7 @@ import {
   xpNeededForLevel,
 } from './storage.js';
 import { getStoryForFloor } from './story.js';
-import { buildDungeonMesh, generateDungeonData, getTerrainAt, moveWithSlide } from './dungeon.js';
+import { buildDungeonMesh, generateDungeonData, getTerrainAt, isWalkable, moveWithSlide } from './dungeon.js';
 import {
   buildAfterimageMesh,
   buildChestMesh,
@@ -70,6 +70,7 @@ class VoxelDungeonsGame {
     this.vfx = [];
     this.particles = [];
     this.totems = [];
+    this.delayedHazards = [];
 
     this.nextEntityId = 1;
     this.netSyncTimer = 0;
@@ -381,6 +382,7 @@ class VoxelDungeonsGame {
       swingTimer: 0,
       invulnTimer: 0,
       lavaTick: 0,
+      chillTimer: 0,
       dead: false,
       visual,
     };
@@ -415,6 +417,7 @@ class VoxelDungeonsGame {
     this.vfx = [];
     this.particles = [];
     this.totems = [];
+    this.delayedHazards = [];
   }
 
   _spawnDungeonMechanisms() {
@@ -577,6 +580,10 @@ class VoxelDungeonsGame {
       speed: cfg.speed,
       radius: cfg.radius,
       attackCd: 0.6 + Math.random() * 0.7,
+      skillCd: 1.4 + Math.random() * 1.4,
+      dashTimer: 0,
+      dashDirX: 0,
+      dashDirZ: 0,
       fireballCd: 2.6,
       summonCd: 9.0,
       chargeCd: 5.5,
@@ -1400,16 +1407,19 @@ class VoxelDungeonsGame {
 
   _damageEnemy(enemy, dmg, attacker, isCrit, dirX, dirZ, knockback, clsOverride = '') {
     if (enemy.hp <= 0) return;
-    enemy.hp -= dmg;
+    const cfg = ENEMY_TYPES[enemy.type] || ENEMY_TYPES.zombie;
+    const mitigated = cfg.armorReduction ? Math.max(2, Math.round(dmg * (1 - cfg.armorReduction))) : dmg;
+    enemy.hp -= mitigated;
     enemy.aggro = true;
     enemy.flashTimer = 0.13;
 
-    if (!enemy.isBoss && knockback > 0) {
-      moveWithSlide(this.dungeon, enemy, dirX * knockback, dirZ * knockback, enemy.radius);
+    const kbMult = cfg.knockbackResist ?? 1.0;
+    if (!enemy.isBoss && knockback > 0 && kbMult > 0) {
+      moveWithSlide(this.dungeon, enemy, dirX * knockback * kbMult, dirZ * knockback * kbMult, enemy.radius);
     }
 
     const cls = clsOverride || (isCrit ? 'crit' : '');
-    const label = isCrit ? `${dmg}!` : `${dmg}`;
+    const label = cfg.armorReduction ? `🛡️${mitigated}${isCrit ? '!' : ''}` : isCrit ? `${mitigated}!` : `${mitigated}`;
     this._broadcastAndShowDmg(enemy.x, enemy.z, label, cls);
     this._spawnVoxelBurst(enemy.x, 1.05, enemy.z, isCrit ? 0xffd047 : cls === 'frost' ? 0x99f0ff : 0xe3dcd0, isCrit ? 9 : 5);
 
@@ -1689,6 +1699,7 @@ class VoxelDungeonsGame {
     me.hasteTimer = Math.max(0, me.hasteTimer - dt);
     me.cloakTimer = Math.max(0, me.cloakTimer - dt);
     me.elixirTimer = Math.max(0, me.elixirTimer - dt);
+    me.chillTimer = Math.max(0, (me.chillTimer || 0) - dt);
 
     if (!this.started || me.dead) {
       me.visual.animate(this.elapsed, 0, 0, 0, 0, 0, false);
@@ -1714,6 +1725,7 @@ class VoxelDungeonsGame {
       if (me.swiftTimer > 0) maxSpd *= 1 + me.stats.swiftfootBonus;
       if (me.hasteTimer > 0) maxSpd *= 1.32;
       if (me.cloakTimer > 0) maxSpd *= 1.38;
+      if (me.chillTimer > 0) maxSpd *= 0.65;
       if (getTerrainAt(this.dungeon, me.x, me.z) === 6) {
         maxSpd *= 0.56; // Bog / mud slow zone
       }
@@ -2048,6 +2060,33 @@ class VoxelDungeonsGame {
       }
     }
 
+    // Resolve delayed AoE hazards (e.g. Pyromancer telegraphed Meteor Strikes)
+    for (let i = this.delayedHazards.length - 1; i >= 0; i--) {
+      const hz = this.delayedHazards[i];
+      hz.timer -= dt;
+      if (hz.timer <= 0) {
+        this._spawnRingVfx(hz.x, hz.z, hz.color || 0xff5921, hz.radius);
+        this._spawnVoxelBurst(hz.x, 0.7, hz.z, hz.color || 0xff8c38, 16);
+        sfx.explode();
+        this.screenShake = Math.max(this.screenShake, 0.24);
+        this.net.broadcast({
+          type: 'event',
+          kind: 'ring',
+          x: hz.x,
+          z: hz.z,
+          color: hz.color || 0xff5921,
+          radius: hz.radius,
+          sound: 'explode',
+        });
+        alivePlayers.forEach((p) => {
+          if (Math.hypot(p.x - hz.x, p.z - hz.z) <= hz.radius) {
+            this._damagePlayer(p, hz.damage);
+          }
+        });
+        this.delayedHazards.splice(i, 1);
+      }
+    }
+
     let activeBoss = null;
     for (const en of this.enemies.values()) {
       if (en.hp <= 0) continue;
@@ -2055,6 +2094,7 @@ class VoxelDungeonsGame {
 
       en.flashTimer = Math.max(0, en.flashTimer - dt);
       en.attackCd = Math.max(0, en.attackCd - dt);
+      en.skillCd = Math.max(0, (en.skillCd || 0) - dt);
       en.freezeTimer = Math.max(0, en.freezeTimer - dt);
 
       let target = null;
@@ -2068,10 +2108,10 @@ class VoxelDungeonsGame {
         }
       }
 
-      const cfg = ENEMY_TYPES[en.type];
+      const cfg = ENEMY_TYPES[en.type] || ENEMY_TYPES.zombie;
       let moving = false;
 
-      if (en.freezeTimer <= 0 && target && (en.aggro || bestDist < (en.isBoss ? 13.5 : 9.8))) {
+      if (en.freezeTimer <= 0 && target && (en.aggro || bestDist < (en.isBoss ? 13.5 : 10.6))) {
         if (en.isBoss && !this.bossIntroPlayed) {
           this.bossIntroPlayed = true;
           const ch = getStoryForFloor(this.floor);
@@ -2108,6 +2148,187 @@ class VoxelDungeonsGame {
             moveWithSlide(this.dungeon, en, (dx / dist) * effSpeed * dt, (dz / dist) * effSpeed * dt, en.radius);
             moving = true;
           }
+        } else if (cfg.charger) {
+          // Berserker: enrages below 50% HP and performs furious bull-charge rushes!
+          if (!en.enraged && en.hp <= en.maxHp * 0.5) {
+            en.enraged = true;
+            en.speed *= 1.28;
+            this._broadcastAndShowDmg(en.x, en.z, '💢 狂暴!', 'hurt');
+          }
+          if (en.dashTimer > 0) {
+            en.dashTimer -= dt;
+            const rushSpd = 11.4;
+            moveWithSlide(this.dungeon, en, en.dashDirX * rushSpd * dt, en.dashDirZ * rushSpd * dt, en.radius);
+            moving = true;
+            if (dist <= en.radius + 0.9 && en.attackCd <= 0) {
+              en.attackCd = 0.75;
+              this._damagePlayer(target, Math.round(en.damage * 1.15), en);
+            }
+          } else if (en.skillCd <= 0 && dist > 3.6 && dist < 9.8) {
+            en.skillCd = cfg.chargeCooldown || 5.5;
+            en.dashTimer = 0.44;
+            en.dashDirX = dx / dist;
+            en.dashDirZ = dz / dist;
+            this._broadcastAndShowDmg(en.x, en.z, '💢 狂怒衝鋒!', 'hurt');
+            sfx.roll();
+          } else if (dist > cfg.attackRange) {
+            moveWithSlide(this.dungeon, en, (dx / dist) * effSpeed * dt, (dz / dist) * effSpeed * dt, en.radius);
+            moving = true;
+          } else if (en.attackCd <= 0) {
+            en.attackCd = cfg.attackCooldown;
+            this._damagePlayer(target, en.damage, en);
+          }
+        } else if (cfg.assassin) {
+          // Shadow Assassin: blinks behind target for rapid backstab slashes!
+          if (en.skillCd <= 0 && dist > 3.2 && dist < 11.5) {
+            const bx = target.x - Math.sin(target.rotY) * 1.5;
+            const bz = target.z - Math.cos(target.rotY) * 1.5;
+            if (isWalkable(this.dungeon, bx, bz, en.radius)) {
+              en.skillCd = cfg.blinkCooldown || 4.8;
+              this._spawnRingVfx(en.x, en.z, 0xb966ff, 2.0);
+              this.net.broadcast({ type: 'event', kind: 'ring', x: en.x, z: en.z, color: 0xb966ff, radius: 2.0 });
+              en.x = bx;
+              en.z = bz;
+              this._spawnRingVfx(en.x, en.z, 0xb966ff, 2.2);
+              this.net.broadcast({ type: 'event', kind: 'ring', x: en.x, z: en.z, color: 0xb966ff, radius: 2.2 });
+              this._broadcastAndShowDmg(en.x, en.z, '⚡ 瞬步背刺!', 'hurt');
+              en.attackCd = 0.14;
+              sfx.roll();
+            }
+          }
+          if (dist > cfg.attackRange) {
+            moveWithSlide(this.dungeon, en, (dx / dist) * effSpeed * dt, (dz / dist) * effSpeed * dt, en.radius);
+            moving = true;
+          } else if (en.attackCd <= 0) {
+            en.attackCd = cfg.attackCooldown;
+            this._damagePlayer(target, en.damage, en);
+          }
+        } else if (cfg.healer) {
+          // Evil Priest: stays in backline and casts AoE Green Healing Waves on wounded allies!
+          if (dist > cfg.preferredDist + 1.2) {
+            moveWithSlide(this.dungeon, en, (dx / dist) * effSpeed * dt, (dz / dist) * effSpeed * dt, en.radius);
+            moving = true;
+          } else if (dist < cfg.preferredDist - 2.0) {
+            moveWithSlide(this.dungeon, en, (-dx / dist) * effSpeed * 0.78 * dt, (-dz / dist) * effSpeed * 0.78 * dt, en.radius);
+            moving = true;
+          }
+          if (en.skillCd <= 0) {
+            const wounded = [];
+            for (const ally of this.enemies.values()) {
+              if (ally.hp > 0 && ally.hp < ally.maxHp && Math.hypot(ally.x - en.x, ally.z - en.z) <= 8.8) {
+                wounded.push(ally);
+              }
+            }
+            if (wounded.length > 0) {
+              en.skillCd = cfg.healCooldown || 4.4;
+              this._spawnRingVfx(en.x, en.z, 0x52ff9b, 6.2);
+              this.net.broadcast({ type: 'event', kind: 'ring', x: en.x, z: en.z, color: 0x52ff9b, radius: 6.2 });
+              this._broadcastAndShowDmg(en.x, en.z, '💚 祭司群補!', 'heal');
+              sfx.potion();
+              wounded.forEach((ally) => {
+                const healAmt = Math.round(ally.maxHp * (ally.isBoss ? 0.06 : 0.26));
+                ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
+                ally.visual.setHpRatio(ally.hp / ally.maxHp);
+                this._broadcastAndShowDmg(ally.x, ally.z, `+${healAmt}`, 'heal');
+              });
+            }
+          }
+          if (dist <= cfg.attackRange && en.attackCd <= 0) {
+            en.attackCd = cfg.attackCooldown;
+            const speed = 13.0;
+            const vx = (dx / dist) * speed;
+            const vz = (dz / dist) * speed;
+            this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: en.damage, isEnemy: true, color: 0x6bffa8, life: 1.4 });
+            this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true, color: 0x6bffa8 });
+          }
+        } else if (cfg.summoner) {
+          // Necromancer: keeps distance, fires soul bolts, and raises undead skeletons/zombies!
+          if (dist > cfg.preferredDist + 1.2) {
+            moveWithSlide(this.dungeon, en, (dx / dist) * effSpeed * dt, (dz / dist) * effSpeed * dt, en.radius);
+            moving = true;
+          } else if (dist < cfg.preferredDist - 2.0) {
+            moveWithSlide(this.dungeon, en, (-dx / dist) * effSpeed * 0.72 * dt, (-dz / dist) * effSpeed * 0.72 * dt, en.radius);
+            moving = true;
+          }
+          if (en.skillCd <= 0 && this.enemies.size < 74) {
+            en.skillCd = cfg.summonCooldown || 7.8;
+            this._broadcastAndShowDmg(en.x, en.z, '💀 亡靈召喚!', 'hurt');
+            this._spawnRingVfx(en.x, en.z, 0xc46bff, 3.2);
+            this.net.broadcast({ type: 'event', kind: 'ring', x: en.x, z: en.z, color: 0xc46bff, radius: 3.2 });
+            sfx.shockwave();
+            for (let s = 0; s < 2; s++) {
+              const ang = Math.random() * Math.PI * 2;
+              const sx = en.x + Math.cos(ang) * 2.1;
+              const sz = en.z + Math.sin(ang) * 2.1;
+              if (isWalkable(this.dungeon, sx, sz, 0.5)) {
+                this._spawnEnemy(s === 0 ? 'skeleton' : 'zombie', sx, sz, true);
+                this._spawnRingVfx(sx, sz, 0xb966ff, 1.8);
+              }
+            }
+          } else if (dist <= cfg.attackRange && en.attackCd <= 0) {
+            en.attackCd = cfg.attackCooldown;
+            const speed = 13.5;
+            const vx = (dx / dist) * speed;
+            const vz = (dz / dist) * speed;
+            this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: en.damage, isEnemy: true, color: 0xd46bff, life: 1.5 });
+            this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true, color: 0xd46bff });
+          }
+        } else if (cfg.pyromancer) {
+          // Pyromancer: telegraphed ground Meteor Strikes + Fireballs!
+          if (dist > cfg.preferredDist + 1.2) {
+            moveWithSlide(this.dungeon, en, (dx / dist) * effSpeed * dt, (dz / dist) * effSpeed * dt, en.radius);
+            moving = true;
+          } else if (dist < cfg.preferredDist - 2.0) {
+            moveWithSlide(this.dungeon, en, (-dx / dist) * effSpeed * 0.72 * dt, (-dz / dist) * effSpeed * 0.72 * dt, en.radius);
+            moving = true;
+          }
+          if (en.skillCd <= 0 && dist <= cfg.attackRange) {
+            en.skillCd = cfg.meteorCooldown || 5.2;
+            const mx = target.x;
+            const mz = target.z;
+            const rad = 2.75;
+            const dur = 0.85;
+            this._spawnTelegraphVfx(mx, mz, rad, dur);
+            this.net.broadcast({ type: 'event', kind: 'telegraph', x: mx, z: mz, radius: rad, duration: dur });
+            this._broadcastAndShowDmg(en.x, en.z, '🔥 烈焰隕石!', 'hurt');
+            this.delayedHazards.push({ x: mx, z: mz, radius: rad, timer: dur, damage: Math.round(en.damage * 1.15), color: 0xff5921 });
+          } else if (dist <= cfg.attackRange && en.attackCd <= 0) {
+            en.attackCd = cfg.attackCooldown;
+            const speed = 13.2;
+            const vx = (dx / dist) * speed;
+            const vz = (dz / dist) * speed;
+            this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: en.damage, isEnemy: true, isFireball: true, life: 1.5 });
+            this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true, fireball: true });
+          }
+        } else if (cfg.frostMage) {
+          // Frost Mage: fires chilling ice bolts + close-range defensive Frost Nova!
+          if (dist > cfg.preferredDist + 1.2) {
+            moveWithSlide(this.dungeon, en, (dx / dist) * effSpeed * dt, (dz / dist) * effSpeed * dt, en.radius);
+            moving = true;
+          } else if (dist < cfg.preferredDist - 2.0) {
+            moveWithSlide(this.dungeon, en, (-dx / dist) * effSpeed * 0.75 * dt, (-dz / dist) * effSpeed * 0.75 * dt, en.radius);
+            moving = true;
+          }
+          if (dist < 3.5 && en.skillCd <= 0) {
+            en.skillCd = cfg.novaCooldown || 5.5;
+            this._spawnRingVfx(en.x, en.z, 0x6beeff, 3.8);
+            this.net.broadcast({ type: 'event', kind: 'ring', x: en.x, z: en.z, color: 0x6beeff, radius: 3.8 });
+            this._broadcastAndShowDmg(en.x, en.z, '❄️ 寒冰新星!', 'frost');
+            sfx.shockwave();
+            alivePlayers.forEach((p) => {
+              if (Math.hypot(p.x - en.x, p.z - en.z) <= 3.8) {
+                p.chillTimer = Math.max(p.chillTimer || 0, 2.5);
+                this._damagePlayer(p, Math.round(en.damage * 1.05), en);
+              }
+            });
+          } else if (dist <= cfg.attackRange && en.attackCd <= 0) {
+            en.attackCd = cfg.attackCooldown;
+            const speed = 14.2;
+            const vx = (dx / dist) * speed;
+            const vz = (dz / dist) * speed;
+            this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: en.damage, isEnemy: true, isFrost: true, color: 0x6beeff, life: 1.5 });
+            this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true, color: 0x6beeff });
+          }
         } else if (cfg.ranged) {
           if (dist > cfg.preferredDist + 1.2) {
             moveWithSlide(this.dungeon, en, (dx / dist) * effSpeed * dt, (dz / dist) * effSpeed * dt, en.radius);
@@ -2118,11 +2339,17 @@ class VoxelDungeonsGame {
           }
           if (dist <= cfg.attackRange && en.attackCd <= 0) {
             en.attackCd = cfg.attackCooldown;
-            const speed = 13.8;
-            const vx = (dx / dist) * speed;
-            const vz = (dz / dist) * speed;
-            this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: en.damage, isEnemy: true, life: 1.4 });
-            this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true });
+            const baseAng = Math.atan2(dx, dz);
+            const spreads = cfg.spreadShots >= 3 ? [-0.19, 0, 0.19] : [0];
+            const speed = cfg.spreadShots >= 3 ? 14.5 : 13.8;
+            const boltColor = cfg.spreadShots >= 3 ? 0xffc86b : null;
+            spreads.forEach((off) => {
+              const ang = baseAng + off;
+              const vx = Math.sin(ang) * speed;
+              const vz = Math.cos(ang) * speed;
+              this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: en.damage, isEnemy: true, color: boltColor, life: 1.45 });
+              this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true, color: boltColor });
+            });
           }
         } else if (en.isBoss) {
           // Multi-phase challenging Boss AI
@@ -2177,11 +2404,11 @@ class VoxelDungeonsGame {
               }
             });
           } else {
-            // Summon 2 reinforcements periodically in enraged phase (capped to keep 60fps smooth)
+            // Summon 2 classed reinforcements periodically in enraged phase
             if (en.enraged && en.summonCd <= 0 && this.enemies.size < 75) {
               en.summonCd = 14.0;
-              this._broadcastAndShowDmg(en.x, en.z, '召喚援軍!', 'hurt');
-              const pool = ['zombie', 'skeleton', 'boomer'];
+              this._broadcastAndShowDmg(en.x, en.z, '召喚精銳援軍!', 'hurt');
+              const pool = ['berserker', 'assassin', 'crossbow_pillager', 'boomer', 'skeleton'];
               for (let s = 0; s < 2; s++) {
                 const ang = Math.random() * Math.PI * 2;
                 const sx = en.x + Math.cos(ang) * 2.8;
@@ -2307,6 +2534,10 @@ class VoxelDungeonsGame {
         if (pr.isEnemy) {
           for (const pl of this.players.values()) {
             if (!pl.dead && Math.hypot(pl.x - pr.x, pl.z - pr.z) < 0.72) {
+              if (pr.isFrost) {
+                pl.chillTimer = Math.max(pl.chillTimer || 0, 2.2);
+                this._broadcastAndShowDmg(pl.x, pl.z, '❄️ 緩速!', 'frost');
+              }
               this._damagePlayer(pl, pr.damage);
               hit = true;
               break;

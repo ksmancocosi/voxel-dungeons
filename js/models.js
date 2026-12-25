@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ENEMY_TYPES, PLAYER_COLORS, RARITIES } from './config.js';
+import { ENEMY_ROLES, ENEMY_TYPES, PLAYER_COLORS, RARITIES } from './config.js';
 import { getArmorTexture, getChestTexture, getFaceTexture } from './textures.js';
 import { getTemplate } from './storage.js';
 
@@ -620,6 +620,7 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
 
 export function buildEnemyMesh(typeId) {
   const cfg = ENEMY_TYPES[typeId] || ENEMY_TYPES.zombie;
+  const roleInfo = ENEMY_ROLES[cfg.role] || ENEMY_ROLES.warrior;
   const root = new THREE.Group();
   const body = new THREE.Group();
   body.scale.setScalar(cfg.scale);
@@ -628,7 +629,10 @@ export function buildEnemyMesh(typeId) {
   const skinMat = new THREE.MeshLambertMaterial({ color: cfg.bodyColor });
   const shirtMat = new THREE.MeshLambertMaterial({ color: cfg.shirtColor });
   const pantsMat = new THREE.MeshLambertMaterial({ color: cfg.pantsColor });
-  const faceStyle = cfg.boss ? 'boss' : typeId;
+  const accentMat = new THREE.MeshLambertMaterial({ color: cfg.accentColor || 0xd9a845 });
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0xb6c0ca, metalness: 0.55, roughness: 0.35 });
+  const woodMat = new THREE.MeshLambertMaterial({ color: 0x6b4423 });
+  const faceStyle = cfg.faceStyle || (cfg.boss ? 'boss' : typeId);
   const faceMat = new THREE.MeshLambertMaterial({
     map: getFaceTexture(cfg.bodyColor, '#181818', cfg.bodyColor, faceStyle),
   });
@@ -666,33 +670,199 @@ export function buildEnemyMesh(typeId) {
   if (!cfg.exploder) {
     leftArm = makeBox(cfg.boss ? 0.3 : 0.2, 0.64, cfg.boss ? 0.3 : 0.2, skinMat);
     leftArm.position.set(cfg.boss ? -0.6 : -0.4, 1.0, 0.22);
-    leftArm.rotation.x = typeId === 'zombie' ? -1.35 : -0.55;
+    leftArm.rotation.x = typeId === 'zombie' ? -1.35 : -0.62;
 
     rightArm = makeBox(cfg.boss ? 0.3 : 0.2, 0.64, cfg.boss ? 0.3 : 0.2, skinMat);
     rightArm.position.set(cfg.boss ? 0.6 : 0.4, 1.0, 0.22);
-    rightArm.rotation.x = typeId === 'zombie' ? -1.35 : -0.55;
+    rightArm.rotation.x = typeId === 'zombie' ? -1.35 : -0.62;
     body.add(leftArm, rightArm);
+  } else {
+    // Boomer chest warning core
+    const boomCore = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.24, 0.38),
+      new THREE.MeshBasicMaterial({ color: 0xb8ff66 })
+    );
+    boomCore.position.set(0, 0.92, 0);
+    body.add(boomCore);
+  }
+
+  // Distinct 3D Class Gear & Silhouettes
+  const prop = cfg.weaponProp;
+  if (prop === 'sword' && rightArm) {
+    const blade = makeBox(0.08, 0.62, 0.14, metalMat);
+    blade.position.set(0, -0.48, 0.18);
+    blade.rotation.x = 1.1;
+    rightArm.add(blade);
+  } else if (prop === 'shield_mace' && leftArm && rightArm) {
+    // Knight helmet + golden crest + steel pauldrons
+    const helm = makeBox(0.58, 0.28, 0.58, metalMat);
+    helm.position.set(0, 0.2, 0);
+    const crest = makeBox(0.12, 0.22, 0.42, accentMat);
+    crest.position.set(0, 0.38, 0);
+    head.add(helm, crest);
+
+    const pL = makeBox(0.28, 0.22, 0.36, metalMat);
+    pL.position.set(-0.42, 1.22, 0);
+    const pR = makeBox(0.28, 0.22, 0.36, metalMat);
+    pR.position.set(0.42, 1.22, 0);
+    body.add(pL, pR);
+
+    // Massive Tower Shield on left arm
+    const shield = makeBox(0.16, 0.95, 0.68, metalMat);
+    shield.position.set(-0.14, -0.18, 0.26);
+    shield.rotation.y = Math.PI / 2;
+    const shieldTrim = makeBox(0.19, 0.72, 0.14, accentMat);
+    shield.add(shieldTrim);
+    leftArm.add(shield);
+
+    // Heavy Mace on right arm
+    const haft = makeBox(0.09, 0.58, 0.09, woodMat);
+    haft.position.set(0, -0.42, 0.14);
+    haft.rotation.x = 1.15;
+    const maceHead = makeBox(0.26, 0.26, 0.26, metalMat);
+    maceHead.position.y = -0.32;
+    haft.add(maceHead);
+    rightArm.add(haft);
+  } else if (prop === 'battle_axe' && rightArm) {
+    // Horned Berserker War-Helm
+    const band = makeBox(0.56, 0.16, 0.56, pantsMat);
+    band.position.y = 0.22;
+    const hornL = makeBox(0.12, 0.32, 0.12, new THREE.MeshLambertMaterial({ color: 0xe8dec8 }));
+    hornL.position.set(-0.32, 0.34, 0);
+    hornL.rotation.z = 0.45;
+    const hornR = hornL.clone();
+    hornR.position.x = 0.32;
+    hornR.rotation.z = -0.45;
+    head.add(band, hornL, hornR);
+
+    // Huge Double-Bladed Crimson Battle Axe
+    const shaft = makeBox(0.1, 1.05, 0.1, woodMat);
+    shaft.position.set(0, -0.48, 0.2);
+    shaft.rotation.x = 1.15;
+    const axeBlade = makeBox(0.48, 0.36, 0.1, accentMat);
+    axeBlade.position.y = -0.42;
+    shaft.add(axeBlade);
+    rightArm.add(shaft);
+  } else if (prop === 'dual_daggers' && leftArm && rightArm) {
+    // Ninja Hood + Flowing Scarf
+    const hood = makeBox(0.58, 0.22, 0.58, shirtMat);
+    hood.position.y = 0.22;
+    const scarf = makeBox(0.58, 0.14, 0.44, accentMat);
+    scarf.position.set(0, 1.24, -0.04);
+    head.add(hood);
+    body.add(scarf);
+
+    const dagMat = new THREE.MeshBasicMaterial({ color: cfg.accentColor || 0xb966ff });
+    const d1 = makeBox(0.07, 0.54, 0.12, dagMat);
+    d1.position.set(0, -0.44, 0.16);
+    d1.rotation.x = 1.25;
+    const d2 = d1.clone();
+    rightArm.add(d1);
+    leftArm.add(d2);
+  } else if (prop === 'bow' && leftArm) {
+    const bowArc = makeBox(0.08, 0.78, 0.16, woodMat);
+    bowArc.position.set(0, -0.25, 0.26);
+    bowArc.rotation.x = 0.55;
+    leftArm.add(bowArc);
+  } else if (prop === 'crossbow' && rightArm) {
+    // Crimson shoulder mantle + Heavy Crossbow
+    const cape = makeBox(0.62, 0.65, 0.08, accentMat);
+    cape.position.set(0, 0.88, -0.22);
+    body.add(cape);
+
+    const stock = makeBox(0.12, 0.14, 0.56, woodMat);
+    stock.position.set(-0.18, -0.28, 0.34);
+    stock.rotation.x = 0.6;
+    const limbs = makeBox(0.68, 0.1, 0.12, metalMat);
+    limbs.position.z = 0.2;
+    stock.add(limbs);
+    rightArm.add(stock);
+  } else if (
+    (prop === 'fire_staff' || prop === 'frost_staff' || prop === 'heal_staff' || prop === 'soul_staff') &&
+    rightArm
+  ) {
+    const orbColor = cfg.accentColor || 0xff7b29;
+    const orbMat = new THREE.MeshBasicMaterial({ color: orbColor });
+
+    // Robe cloak
+    const robe = makeBox(0.62, 0.74, 0.12, shirtMat);
+    robe.position.set(0, 0.82, -0.22);
+    body.add(robe);
+
+    // Distinct caster headwear
+    if (prop === 'heal_staff') {
+      // Golden Priest Crown / Miter
+      const miter = makeBox(0.46, 0.42, 0.46, shirtMat);
+      miter.position.y = 0.44;
+      const goldCross = makeBox(0.14, 0.34, 0.5, new THREE.MeshBasicMaterial({ color: 0xffe066 }));
+      goldCross.position.y = 0.44;
+      head.add(miter, goldCross);
+    } else if (prop === 'soul_staff') {
+      // Dark Necromancer Hood
+      const cowl = makeBox(0.6, 0.58, 0.58, shirtMat);
+      cowl.position.set(0, 0.06, -0.06);
+      head.add(cowl);
+    } else {
+      // Pointed Wizard Hat (Pyromancer / Frost Mage)
+      const brim = makeBox(0.76, 0.1, 0.76, shirtMat);
+      brim.position.y = 0.28;
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.56, 4), shirtMat);
+      cone.position.y = 0.58;
+      cone.rotation.y = Math.PI / 4;
+      const band = makeBox(0.48, 0.09, 0.48, orbMat);
+      band.position.y = 0.34;
+      head.add(brim, cone, band);
+    }
+
+    // Glowing Magical Staff
+    const staff = makeBox(0.09, 1.35, 0.09, woodMat);
+    staff.position.set(0.06, -0.18, 0.24);
+    staff.rotation.x = 0.55;
+    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), orbMat);
+    orb.position.y = 0.76;
+    staff.add(orb);
+    rightArm.add(staff);
+  }
+
+  // Ground role indicator aura for high-priority support / caster / tank classes
+  let roleAura = null;
+  if (cfg.healer || cfg.summoner || cfg.pyromancer || cfg.frostMage || cfg.role === 'tank') {
+    roleAura = new THREE.Mesh(
+      new THREE.RingGeometry(0.62, 0.76, 20),
+      new THREE.MeshBasicMaterial({
+        color: roleInfo.color,
+        transparent: true,
+        opacity: cfg.healer || cfg.summoner ? 0.65 : 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    roleAura.rotation.x = -Math.PI / 2;
+    roleAura.position.y = 0.06;
+    root.add(roleAura);
   }
 
   const hpBg = new THREE.Mesh(
-    new THREE.PlaneGeometry(cfg.boss ? 2.6 : 1.05, cfg.boss ? 0.22 : 0.14),
+    new THREE.PlaneGeometry(cfg.boss ? 2.6 : 1.12, cfg.boss ? 0.22 : 0.14),
     new THREE.MeshBasicMaterial({ color: 0x1a1513, side: THREE.DoubleSide })
   );
-  hpBg.position.y = cfg.scale * 2.1;
+  hpBg.position.y = cfg.scale * 2.25;
   hpBg.rotation.x = -Math.PI / 4;
   hpBg.rotation.y = Math.PI / 4;
 
   const hpFillMat = new THREE.MeshBasicMaterial({
-    color: cfg.boss ? 0xff4526 : 0xe0483e,
+    color: roleInfo.color,
     side: THREE.DoubleSide,
   });
   const hpFill = new THREE.Mesh(
-    new THREE.PlaneGeometry(cfg.boss ? 2.5 : 0.98, cfg.boss ? 0.14 : 0.08),
+    new THREE.PlaneGeometry(cfg.boss ? 2.5 : 1.04, cfg.boss ? 0.14 : 0.09),
     hpFillMat
   );
   hpFill.position.z = 0.01;
   hpBg.add(hpFill);
   root.add(hpBg);
+
+  const alwaysShowHp = Boolean(cfg.boss || cfg.healer || cfg.summoner || cfg.role === 'tank');
 
   return {
     root,
@@ -700,8 +870,8 @@ export function buildEnemyMesh(typeId) {
     setHpRatio(ratio) {
       const clamped = Math.max(0.001, Math.min(1, ratio));
       hpFill.scale.x = clamped;
-      hpFill.position.x = -(1 - clamped) * (cfg.boss ? 1.25 : 0.49);
-      hpBg.visible = ratio < 0.999 || Boolean(cfg.boss);
+      hpFill.position.x = -(1 - clamped) * (cfg.boss ? 1.25 : 0.52);
+      hpBg.visible = ratio < 0.999 || alwaysShowHp;
     },
     setFlash(active, fuseRatio = 0, frozen = false, enraged = false) {
       allMats.forEach((m) => {
@@ -729,7 +899,11 @@ export function buildEnemyMesh(typeId) {
       leftLeg.rotation.x = w;
       rightLeg.rotation.x = -w;
       body.position.y = moving ? Math.abs(Math.sin(time * 10)) * 0.08 : Math.sin(time * 3) * 0.02;
-      if (cfg.boss && leftArm && rightArm) {
+      if (roleAura) {
+        const s = 0.95 + Math.sin(time * 4) * 0.08;
+        roleAura.scale.setScalar(s);
+      }
+      if ((cfg.boss || cfg.charger || cfg.assassin) && leftArm && rightArm) {
         leftArm.rotation.x = -0.65 + w * 0.45;
         rightArm.rotation.x = -0.65 - w * 0.45;
       }
