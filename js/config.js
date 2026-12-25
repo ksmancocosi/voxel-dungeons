@@ -17,10 +17,11 @@ export const SLOT_META = {
 
 export const WEAPON_CATEGORIES = {
   sword: { label: '劍', icon: '🗡️' },
+  dualswords: { label: '雙持單手劍', icon: '⚔️' },
   gauntlets: { label: '拳套', icon: '🥊' },
   axe: { label: '斧頭', icon: '🪓' },
   whip: { label: '鞭子', icon: '〰️' },
-  greatsword: { label: '雙手劍', icon: '⚔️' },
+  greatsword: { label: '雙手劍', icon: '🗡️' },
   greataxe: { label: '雙手斧', icon: '⚒️' },
 };
 
@@ -181,6 +182,37 @@ export const ITEM_TEMPLATES = {
       color: 0x3be88c,
       accent: 0x164a35,
       glow: 0x45ff9e,
+      minRarity: 'unique',
+    },
+    // 1.5 雙持單手劍 (Dual One-Hand Swords - twin blades with alternating cross-slash)
+    {
+      templateId: 'twin_knight_swords',
+      name: '雙持騎士短劍',
+      category: 'dualswords',
+      style: 'dualswords',
+      baseDamage: 17,
+      attackSpeed: 1.46,
+      range: 2.65,
+      arc: 1.65,
+      color: 0xd2dce6,
+      accent: 0x8a5b2e,
+      offColor: 0xb4c2d1,
+      minRarity: 'common',
+    },
+    {
+      templateId: 'frostfire_twins',
+      name: '霜火雙持劍',
+      category: 'dualswords',
+      style: 'dualswords',
+      baseDamage: 24,
+      attackSpeed: 1.6,
+      range: 2.85,
+      arc: 1.82,
+      color: 0xffb338,
+      accent: 0xb8371c,
+      glow: 0xff6e29,
+      offColor: 0x70e4ff,
+      offGlow: 0x45d6ff,
       minRarity: 'unique',
     },
     // 2. 拳套 (Gauntlets - dual fist weapons, ultra-fast combo)

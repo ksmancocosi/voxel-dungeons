@@ -426,11 +426,19 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
     bowAnchor.clear();
     bowAnchor.add(buildBowMesh(bT));
 
-    // When equipping gauntlets, put the paired gauntlet on the left hand too!
+    // When equipping gauntlets or dualswords, mount the paired weapon on the left hand!
     leftGauntletAnchor.clear();
     offhandAnchor.clear();
     if (currentWeaponStyle === 'gauntlets') {
       leftGauntletAnchor.add(buildWeaponMesh(wT, g.weaponRarity));
+    } else if (currentWeaponStyle === 'dualswords') {
+      const offSwordTmpl = {
+        ...wT,
+        style: 'sword',
+        color: wT.offColor ?? wT.color,
+        glow: wT.offGlow ?? wT.glow,
+      };
+      leftGauntletAnchor.add(buildWeaponMesh(offSwordTmpl, g.weaponRarity));
     } else {
       offhandAnchor.add(buildOffhandMesh(oT));
     }
@@ -484,10 +492,10 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
         rightArmPivot.rotation.y = 0.25;
         rightArmPivot.rotation.z = 0;
         leftArmPivot.rotation.x = -1.25;
+        leftArmPivot.rotation.y = 0;
       } else if (swingProg > 0) {
         const s = Math.sin(swingProg * Math.PI);
         if (currentWeaponStyle === 'gauntlets') {
-          // Rapid left-right boxing punches!
           if (combo === 2) {
             upperPivot.rotation.y = 0;
             rightArmPivot.rotation.x = -1.75 * s;
@@ -503,31 +511,58 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
           }
           rightArmPivot.rotation.y = 0;
           rightArmPivot.rotation.z = 0;
+          leftArmPivot.rotation.y = 0;
+        } else if (currentWeaponStyle === 'dualswords') {
+          // Alternating twin sword slashes + 3rd hit X-cross dual cleave!
+          if (combo === 2) {
+            upperPivot.rotation.y = 0;
+            rightArmPivot.rotation.x = -1.85 + s * 2.2;
+            rightArmPivot.rotation.y = -0.8 + s * 1.65;
+            rightArmPivot.rotation.z = 0;
+            leftArmPivot.rotation.x = -1.85 + s * 2.2;
+            leftArmPivot.rotation.y = 0.8 - s * 1.65;
+          } else if (combo === 1) {
+            upperPivot.rotation.y = 0.45 - s * 1.05;
+            leftArmPivot.rotation.x = -1.8 + s * 2.35;
+            leftArmPivot.rotation.y = 0.65 - s * 1.35;
+            rightArmPivot.rotation.x = -0.45;
+            rightArmPivot.rotation.y = 0;
+            rightArmPivot.rotation.z = 0;
+          } else {
+            upperPivot.rotation.y = -0.45 + s * 1.05;
+            rightArmPivot.rotation.x = -1.8 + s * 2.35;
+            rightArmPivot.rotation.y = -0.65 + s * 1.35;
+            rightArmPivot.rotation.z = 0;
+            leftArmPivot.rotation.x = -0.45;
+            leftArmPivot.rotation.y = 0;
+          }
         } else if (currentWeaponStyle === 'whip') {
-          // Overhead crack forward lash!
           upperPivot.rotation.y = -0.3 + s * 0.65;
           rightArmPivot.rotation.x = -2.3 + s * 2.55;
           rightArmPivot.rotation.y = -0.2 + s * 0.4;
           rightArmPivot.rotation.z = 0;
           leftArmPivot.rotation.x = -0.35;
+          leftArmPivot.rotation.y = 0;
         } else if (combo === 2) {
-          // 3rd hit heavy spin cleave
           upperPivot.rotation.y = swingProg * Math.PI * 2;
           rightArmPivot.rotation.x = -1.55;
           rightArmPivot.rotation.z = -0.75;
           leftArmPivot.rotation.x = -0.45;
+          leftArmPivot.rotation.y = 0;
         } else if (combo === 1) {
           upperPivot.rotation.y = 0.45 - s * 1.1;
           rightArmPivot.rotation.x = -1.6 + s * 2.1;
           rightArmPivot.rotation.y = 0.7 - s * 1.4;
           rightArmPivot.rotation.z = 0;
           leftArmPivot.rotation.x = -0.5;
+          leftArmPivot.rotation.y = 0;
         } else {
           upperPivot.rotation.y = -0.45 + s * 1.1;
           rightArmPivot.rotation.x = -1.8 + s * 2.4;
           rightArmPivot.rotation.y = -0.6 + s * 1.3;
           rightArmPivot.rotation.z = 0;
           leftArmPivot.rotation.x = -0.4;
+          leftArmPivot.rotation.y = 0;
         }
       } else {
         upperPivot.rotation.y = Math.sin(time * 13) * 0.08 * walk;
@@ -535,6 +570,7 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
         rightArmPivot.rotation.y = 0;
         rightArmPivot.rotation.z = 0;
         leftArmPivot.rotation.x = -stride * 0.55 - 0.18;
+        leftArmPivot.rotation.y = 0;
       }
     },
   };

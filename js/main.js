@@ -1123,7 +1123,12 @@ class VoxelDungeonsGame {
       const wTmpl = getTemplate('weapon', player.stats.weaponTemplateId);
       const wStyle = wTmpl.style || 'sword';
       const isFinisher = combo === 2;
-      const slashColor = isFinisher ? 0xffcb57 : wTmpl.glow || wTmpl.color;
+      const slashColor =
+        wStyle === 'dualswords' && combo === 1
+          ? wTmpl.offGlow || wTmpl.offColor || wTmpl.color
+          : isFinisher
+            ? 0xffcb57
+            : wTmpl.glow || wTmpl.color;
       const vfxRange = player.stats.attackRange + (isFinisher && wStyle !== 'whip' ? 0.45 : 0);
 
       // Gauntlets step forward slightly on each punch for snappy brawling feel
@@ -1133,6 +1138,10 @@ class VoxelDungeonsGame {
 
       const fullCircle = isFinisher && wStyle !== 'whip' && wStyle !== 'gauntlets';
       this._spawnSlashVfx(player.x, player.z, rotY, slashColor, vfxRange, fullCircle, wStyle);
+      if (wStyle === 'dualswords' && isFinisher) {
+        // Second twin-blade ring in offhand color!
+        this._spawnSlashVfx(player.x, player.z, rotY + 0.3, wTmpl.offGlow || wTmpl.offColor || 0x70e4ff, vfxRange * 0.82, true, wStyle);
+      }
       sfx.swing(combo);
       this.net.broadcast({
         type: 'event',

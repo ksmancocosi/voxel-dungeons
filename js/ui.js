@@ -719,9 +719,9 @@ export class UIManager {
         <article class="item-card">
           <div class="item-head">
             <span class="item-name rarity-rare">⚔️ 武器專屬鍛造箱</span>
-            <span class="item-power">6 大類隨機武器</span>
+            <span class="item-power">7 大類隨機武器</span>
           </div>
-          <p class="item-meta">必定鍛造一把隨機武器（劍、拳套、斧頭、鞭子、雙手劍、雙手斧），高機率出稀有／獨特！</p>
+          <p class="item-meta">必定鍛造一把隨機武器（劍、雙持單手劍、拳套、斧頭、鞭子、雙手劍、雙手斧），高機率出稀有／獨特！</p>
           <div class="item-actions">
             <button class="primary-btn sm" type="button" id="btn-buy-weapon-box">🔨 鍛造武器 (${weaponBoxPrice}💎)</button>
           </div>
