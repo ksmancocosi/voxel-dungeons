@@ -970,3 +970,121 @@ export function buildAfterimageMesh(colorHex = 0x7de8ff) {
   mesh.position.y = 0.85;
   return mesh;
 }
+
+export function buildSwitchMesh() {
+  const group = new THREE.Group();
+  const base = makeBox(1.5, 0.16, 1.5, new THREE.MeshLambertMaterial({ color: 0x3a3740 }));
+  base.position.y = 0.08;
+  const plateMat = new THREE.MeshStandardMaterial({
+    color: 0x3eb8ff,
+    emissive: 0x1e88ff,
+    emissiveIntensity: 0.75,
+    roughness: 0.3,
+  });
+  const plate = makeBox(1.08, 0.14, 1.08, plateMat);
+  plate.position.y = 0.2;
+  const crystal = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.28, 0),
+    new THREE.MeshBasicMaterial({ color: 0x7ce6ff })
+  );
+  crystal.position.y = 0.95;
+  const glow = new THREE.PointLight(0x47c5ff, 2.2, 6);
+  glow.position.y = 1.0;
+  group.add(base, plate, crystal, glow);
+
+  return {
+    root: group,
+    crystal,
+    setActivated(active) {
+      if (active) {
+        plate.position.y = 0.13;
+        plateMat.color.setHex(0x42f595);
+        plateMat.emissive.setHex(0x28c76f);
+        crystal.material.color.setHex(0xffdf6b);
+        glow.color.setHex(0x52ff9b);
+      }
+    },
+  };
+}
+
+export function buildSpikeTrapMesh() {
+  const group = new THREE.Group();
+  const padMat = new THREE.MeshLambertMaterial({ color: 0x2d292a });
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.08, 1.75), padMat);
+  pad.position.y = 0.04;
+  group.add(pad);
+
+  const spikesGroup = new THREE.Group();
+  const spikeMat = new THREE.MeshStandardMaterial({
+    color: 0xc2cbd4,
+    metalness: 0.6,
+    roughness: 0.3,
+    emissive: 0x000000,
+  });
+  const offsets = [-0.52, 0, 0.52];
+  offsets.forEach((ox) => {
+    offsets.forEach((oz) => {
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.72, 4), spikeMat);
+      sp.position.set(ox, 0.34, oz);
+      spikesGroup.add(sp);
+    });
+  });
+  spikesGroup.position.y = -0.66;
+  group.add(spikesGroup);
+
+  return {
+    root: group,
+    setPhase(state) {
+      if (state === 'active') {
+        spikesGroup.position.y = 0.02;
+        spikeMat.emissive.setHex(0xff3824);
+        spikeMat.emissiveIntensity = 0.45;
+      } else if (state === 'warn') {
+        spikesGroup.position.y = -0.44;
+        spikeMat.emissive.setHex(0xff9b26);
+        spikeMat.emissiveIntensity = 0.65;
+      } else {
+        spikesGroup.position.y = -0.66;
+        spikeMat.emissive.setHex(0x000000);
+        spikeMat.emissiveIntensity = 0;
+      }
+    },
+  };
+}
+
+export function buildDartTurretMesh(dirX, dirZ) {
+  const group = new THREE.Group();
+  const body = makeBox(1.1, 1.25, 1.1, new THREE.MeshLambertMaterial({ color: 0x3b3536 }));
+  body.position.y = 0.62;
+  const nozzle = new THREE.Mesh(
+    new THREE.BoxGeometry(0.36, 0.36, 0.4),
+    new THREE.MeshBasicMaterial({ color: 0xff3b29 })
+  );
+  nozzle.position.set(0, 0.92, 0.52);
+  const cap = makeBox(1.22, 0.2, 1.22, new THREE.MeshLambertMaterial({ color: 0x594d48 }));
+  cap.position.y = 1.32;
+  group.add(body, nozzle, cap);
+  group.rotation.y = Math.atan2(dirX, dirZ);
+  return { root: group };
+}
+
+export function buildMineTrapMesh() {
+  const group = new THREE.Group();
+  const ring = new THREE.Mesh(
+    new THREE.BoxGeometry(1.15, 0.1, 1.15),
+    new THREE.MeshLambertMaterial({ color: 0x382d2d })
+  );
+  ring.position.y = 0.05;
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0xff3b24 });
+  const core = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.16, 0.54), coreMat);
+  core.position.y = 0.1;
+  group.add(ring, core);
+
+  return {
+    root: group,
+    setArmed(pulse) {
+      coreMat.color.setHex(pulse > 0 ? 0xffe46b : 0xff2b1f);
+      core.scale.setScalar(pulse > 0 ? 1.22 : 1.0);
+    },
+  };
+}

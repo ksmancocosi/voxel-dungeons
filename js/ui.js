@@ -611,7 +611,7 @@ export class UIManager {
     setTimeout(() => span.remove(), 860);
   }
 
-  drawMinimap(dungeon, players, enemies, chests, portalOpen) {
+  drawMinimap(dungeon, players, enemies, chests, portalOpen, switches = [], secretOpen = false) {
     const canvas = this.el.minimap;
     const ctx = canvas.getContext('2d');
     const w = canvas.width;
@@ -624,20 +624,37 @@ export class UIManager {
     for (let y = 0; y < dungeon.height; y++) {
       for (let x = 0; x < dungeon.width; x++) {
         const c = dungeon.grid[y][x];
-        if (c === 1) {
-          ctx.fillStyle = '#524b44';
-          ctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
-        } else if (c === 2) {
-          ctx.fillStyle = '#2d2824';
-          ctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
-        }
+        if (c === 1) ctx.fillStyle = '#524b44';
+        else if (c === 2) ctx.fillStyle = '#2d2824';
+        else if (c === 4) ctx.fillStyle = '#e0531f';
+        else if (c === 5) ctx.fillStyle = '#9e6b3b';
+        else if (c === 6) ctx.fillStyle = '#3d6e52';
+        else if (c === 7) ctx.fillStyle = secretOpen ? '#f5cb56' : '#c9382b';
+        else if (c === 8) ctx.fillStyle = secretOpen ? '#cfa036' : '#5e4b20';
+        else continue;
+        ctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
       }
+    }
+
+    // Rune switches (bright cyan until activated, then green)
+    switches.forEach((sw) => {
+      ctx.fillStyle = sw.activated ? '#42f595' : '#47d4ff';
+      ctx.fillRect((sw.x / 2) * sx - 2.5, (sw.z / 2) * sy - 2.5, 5, 5);
+    });
+
+    const vaultPill = document.getElementById('vault-pill');
+    if (vaultPill && switches.length > 0) {
+      const done = switches.filter((s) => s.activated).length;
+      const nextText = secretOpen ? '✨ 黃金祕境開' : `⚡ 機關 ${done}/${switches.length}`;
+      if (vaultPill.textContent !== nextText) vaultPill.textContent = nextText;
+      vaultPill.classList.toggle('open', Boolean(secretOpen));
     }
 
     chests.forEach((ch) => {
       if (ch.opened) return;
-      ctx.fillStyle = '#f5c242';
-      ctx.fillRect((ch.x / 2) * sx - 2, (ch.z / 2) * sy - 2, 4, 4);
+      ctx.fillStyle = ch.tier === 'vault_mythic' ? '#ff4a5e' : '#f5c242';
+      const sz = ch.tier?.startsWith('vault') ? 4.5 : 3.2;
+      ctx.fillRect((ch.x / 2) * sx - sz / 2, (ch.z / 2) * sy - sz / 2, sz, sz);
     });
 
     if (portalOpen) {
@@ -648,7 +665,7 @@ export class UIManager {
     enemies.forEach((en) => {
       if (en.hp <= 0) return;
       ctx.fillStyle = en.isBoss ? '#ff3b1f' : '#d96b59';
-      const sz = en.isBoss ? 5 : 2.5;
+      const sz = en.isBoss ? 5 : 2.2;
       ctx.fillRect((en.x / 2) * sx - sz / 2, (en.z / 2) * sy - sz / 2, sz, sz);
     });
 

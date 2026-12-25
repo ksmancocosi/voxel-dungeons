@@ -11,14 +11,18 @@ import {
   xpNeededForLevel,
 } from './storage.js';
 import { getStoryForFloor } from './story.js';
-import { buildDungeonMesh, generateDungeonData, moveWithSlide } from './dungeon.js';
+import { buildDungeonMesh, generateDungeonData, getTerrainAt, moveWithSlide } from './dungeon.js';
 import {
   buildAfterimageMesh,
   buildChestMesh,
+  buildDartTurretMesh,
   buildEnemyMesh,
   buildLootDropMesh,
+  buildMineTrapMesh,
   buildProjectileMesh,
   buildSlashArcMesh,
+  buildSpikeTrapMesh,
+  buildSwitchMesh,
   buildTelegraphRingMesh,
   buildVoxelHero,
 } from './models.js';
@@ -56,6 +60,10 @@ class VoxelDungeonsGame {
     this.enemies = new Map();
     this.chests = new Map();
     this.drops = new Map();
+    this.switches = [];
+    this.traps = [];
+    this.secretOpen = false;
+    this.gateOpenAnim = 0;
     this.projectiles = [];
     this.vfx = [];
     this.particles = [];
@@ -370,6 +378,7 @@ class VoxelDungeonsGame {
       artCd: [0, 0, 0],
       swingTimer: 0,
       invulnTimer: 0,
+      lavaTick: 0,
       dead: false,
       visual,
     };
@@ -396,10 +405,67 @@ class VoxelDungeonsGame {
     this.enemies.clear();
     this.chests.clear();
     this.drops.clear();
+    this.switches = [];
+    this.traps = [];
+    this.secretOpen = false;
+    this.gateOpenAnim = 0;
     this.projectiles = [];
     this.vfx = [];
     this.particles = [];
     this.totems = [];
+  }
+
+  _spawnDungeonMechanisms() {
+    this.switches = (this.dungeon.switches || []).map((sw) => {
+      const visual = buildSwitchMesh();
+      visual.root.position.set(sw.x, 0, sw.z);
+      this.worldGroup.add(visual.root);
+      return { ...sw, activated: false, visual };
+    });
+
+    this.traps = (this.dungeon.traps || []).map((tr, idx) => {
+      let visual = null;
+      if (tr.kind === 'spike') visual = buildSpikeTrapMesh();
+      else if (tr.kind === 'turret') visual = buildDartTurretMesh(tr.dirX, tr.dirZ);
+      else if (tr.kind === 'mine') visual = buildMineTrapMesh();
+      if (visual) {
+        visual.root.position.set(tr.x, 0, tr.z);
+        this.worldGroup.add(visual.root);
+      }
+      return {
+        ...tr,
+        idx,
+        visual,
+        cooldown: tr.phase || 0,
+        armed: false,
+        fuse: 0.85,
+        exploded: false,
+      };
+    });
+  }
+
+  _getSwitchMask() {
+    let mask = 0;
+    this.switches.forEach((sw, i) => {
+      if (sw.activated) mask |= 1 << i;
+    });
+    return mask;
+  }
+
+  _unlockSecretVault(silent = false) {
+    if (this.secretOpen) return;
+    this.secretOpen = true;
+    (this.dungeon?.gateTiles || []).forEach(({ gx, gy }) => {
+      if (this.dungeon.grid[gy]) this.dungeon.grid[gy][gx] = 8;
+    });
+    if (!silent) {
+      sfx.levelUp();
+      this.screenShake = Math.max(this.screenShake, 0.36);
+      this.ui.toast('✨ 3 座符文機關全數啟動！東北部「黃金祕境」大門已開啟！', 'good');
+      if (this.net.mode === 'host') {
+        this.net.broadcast({ type: 'event', kind: 'secret_open' });
+      }
+    }
   }
 
   _loadFloor(floor, seed) {
@@ -431,6 +497,7 @@ class VoxelDungeonsGame {
       this.worldGroup.add(mesh.root);
       this.chests.set(ch.id, { ...ch, opened: false, visual: mesh });
     });
+    this._spawnDungeonMechanisms();
 
     if (existingPlayers.length === 0) {
       const myId = this.net.mode === 'solo' ? 'local' : this.net.myPeerId;
@@ -469,6 +536,8 @@ class VoxelDungeonsGame {
         floor: this.floor,
         seed: this.seed,
         players: this._serializePlayersRoster(),
+        swMask: 0,
+        secretOpen: false,
       });
     }
 
@@ -555,6 +624,8 @@ class VoxelDungeonsGame {
         seed: this.seed,
         players: this._serializePlayersRoster(),
         portalOpen: this.portalOpen,
+        swMask: this._getSwitchMask(),
+        secretOpen: this.secretOpen,
       });
       this.net.broadcast({ type: 'player_joined', player: { id: newcomer.id, ...safeProfile } }, peerId);
     } else if (msg.type === 'profile_update') {
@@ -646,6 +717,20 @@ class VoxelDungeonsGame {
         this.worldGroup.add(mesh.root);
         this.chests.set(ch.id, { ...ch, opened: false, visual: mesh });
       });
+      this._spawnDungeonMechanisms();
+
+      if (typeof msg.swMask === 'number') {
+        this.switches.forEach((sw, i) => {
+          if ((msg.swMask >> i) & 1) {
+            sw.activated = true;
+            sw.visual.setActivated(true);
+          }
+        });
+      }
+      if (msg.secretOpen) {
+        this._unlockSecretVault(true);
+        if (this.dungeonVisuals?.gateGroup) this.dungeonVisuals.gateGroup.position.y = -3.2;
+      }
 
       (msg.players || []).forEach((p, idx) => {
         const isLocal = p.id === this.net.myPeerId;
@@ -759,6 +844,18 @@ class VoxelDungeonsGame {
       }
     });
 
+    if (typeof snap.swMask === 'number') {
+      this.switches.forEach((sw, i) => {
+        if (!sw.activated && ((snap.swMask >> i) & 1)) {
+          sw.activated = true;
+          sw.visual.setActivated(true);
+        }
+      });
+    }
+    if (snap.sec && !this.secretOpen) {
+      this._unlockSecretVault(false);
+    }
+
     if (snap.portal && !this.portalOpen) {
       this.portalOpen = true;
       this.dungeonVisuals.portalCore.visible = true;
@@ -771,7 +868,7 @@ class VoxelDungeonsGame {
 
   _applyHostEvent(ev) {
     if (ev.kind === 'slash') {
-      const fullCircle = ev.combo === 2 && ev.style !== 'whip' && ev.style !== 'gauntlets';
+      const fullCircle = ev.combo === 2 && ev.style !== 'whip' && ev.style !== 'gauntlets' && ev.style !== 'spear';
       this._spawnSlashVfx(ev.x, ev.z, ev.rotY, ev.color, ev.range, fullCircle, ev.style || 'sword');
       sfx.swing(ev.combo || 0);
     } else if (ev.kind === 'telegraph') {
@@ -796,6 +893,28 @@ class VoxelDungeonsGame {
     } else if (ev.kind === 'arrow') {
       this._spawnVisualArrow(ev.x, ev.z, ev.vx, ev.vz, ev.enemy, Boolean(ev.fireball), Boolean(ev.shuriken), ev.color);
       if (!ev.enemy) sfx.bow();
+    } else if (ev.kind === 'switch_on') {
+      const sw = this.switches[ev.idx];
+      if (sw && !sw.activated) {
+        sw.activated = true;
+        sw.visual.setActivated(true);
+        sfx.loot('rare');
+        this._spawnVoxelBurst(sw.x, 1.0, sw.z, 0x7ce6ff, 12);
+        const done = this.switches.filter((s) => s.activated).length;
+        this.ui.toast(`⚡ 已啟動 ${sw.label}（${done}/${this.switches.length}）`, 'good');
+      }
+    } else if (ev.kind === 'secret_open') {
+      this._unlockSecretVault(false);
+    } else if (ev.kind === 'mine_boom') {
+      const tr = this.traps[ev.idx];
+      if (tr && !tr.exploded) {
+        tr.exploded = true;
+        if (tr.visual) this.worldGroup.remove(tr.visual.root);
+      }
+      this._spawnRingVfx(ev.x, ev.z, 0xff5522, 3.4);
+      this._spawnVoxelBurst(ev.x, 0.7, ev.z, 0xff9b38, 16);
+      sfx.explode();
+      this.screenShake = Math.max(this.screenShake, 0.34);
     } else if (ev.kind === 'floor_clear') {
       this.floorCleared = true;
       const ch = getStoryForFloor(this.floor);
@@ -1583,6 +1702,9 @@ class VoxelDungeonsGame {
       if (me.swiftTimer > 0) maxSpd *= 1 + me.stats.swiftfootBonus;
       if (me.hasteTimer > 0) maxSpd *= 1.32;
       if (me.cloakTimer > 0) maxSpd *= 1.38;
+      if (getTerrainAt(this.dungeon, me.x, me.z) === 6) {
+        maxSpd *= 0.56; // Bog / mud slow zone
+      }
 
       // Smooth velocity inertia for fluid movement
       const targetVx = move.mag > 0 ? move.x * maxSpd * move.mag : 0;
@@ -1629,8 +1751,159 @@ class VoxelDungeonsGame {
     }
   }
 
+  _updateMechanismsVisuals(dt) {
+    // Animate rune switch crystals
+    this.switches.forEach((sw, idx) => {
+      if (!sw.visual?.crystal) return;
+      sw.visual.crystal.rotation.y = this.elapsed * (sw.activated ? 3.4 : 1.8) + idx;
+      sw.visual.crystal.position.y = (sw.activated ? 1.08 : 0.92) + Math.sin(this.elapsed * 3.5 + idx) * 0.1;
+    });
+
+    // Lower sealed Secret Vault gate smoothly once all 3 switches are activated
+    if (this.secretOpen && this.dungeonVisuals?.gateGroup) {
+      const gg = this.dungeonVisuals.gateGroup;
+      if (gg.position.y > -3.2) {
+        gg.position.y = Math.max(-3.2, gg.position.y - dt * 2.5);
+      }
+    }
+
+    // Update trap visual animations (deterministic cycle for spikes + armed mine blink)
+    this.traps.forEach((tr) => {
+      if (!tr.visual) return;
+      if (tr.kind === 'spike') {
+        const t = (this.elapsed + (tr.phase || 0)) % 4.0;
+        const phase = t < 1.9 ? 'safe' : t < 2.7 ? 'warn' : 'active';
+        tr.visual.setPhase(phase);
+      } else if (tr.kind === 'mine' && !tr.exploded) {
+        if (tr.armed) {
+          tr.visual.setArmed(Math.sin(this.elapsed * 28));
+        } else {
+          tr.visual.setArmed(Math.sin(this.elapsed * 3 + tr.idx) > 0.7 ? 1 : 0);
+        }
+      }
+    });
+  }
+
   _updateAuthoritativeWorld(dt) {
     const alivePlayers = [...this.players.values()].filter((p) => !p.dead);
+
+    // Lava hazard burn check (rolling dashes safely over lava!)
+    for (const p of alivePlayers) {
+      p.lavaTick = Math.max(0, (p.lavaTick || 0) - dt);
+      if (getTerrainAt(this.dungeon, p.x, p.z) === 4 && p.rollTimer <= 0 && p.lavaTick <= 0) {
+        p.lavaTick = 0.65;
+        const burn = Math.max(12, Math.round(p.maxHp * 0.1));
+        this._damagePlayer(p, burn);
+        this._broadcastAndShowDmg(p.x, p.z, '🔥 岩漿灼傷', 'hurt');
+      }
+    }
+
+    // Rune Switches -> unlock Secret Golden Vault when all 3 are activated
+    for (const sw of this.switches) {
+      if (sw.activated) continue;
+      for (const p of alivePlayers) {
+        if (Math.hypot(p.x - sw.x, p.z - sw.z) < 1.55) {
+          sw.activated = true;
+          sw.visual.setActivated(true);
+          sfx.loot('rare');
+          this._spawnRingVfx(sw.x, sw.z, 0x42f595, 3.2);
+          this._spawnVoxelBurst(sw.x, 1.0, sw.z, 0x7ce6ff, 14);
+          const done = this.switches.filter((s) => s.activated).length;
+          this.ui.toast(`⚡ 已啟動 ${sw.label}（${done}/${this.switches.length}）`, 'good');
+          this.net.broadcast({ type: 'event', kind: 'switch_on', idx: sw.id, done });
+          this.net.broadcast({ type: 'event', kind: 'ring', x: sw.x, z: sw.z, color: 0x42f595, radius: 3.2 });
+          if (done >= this.switches.length) {
+            this._unlockSecretVault(false);
+          }
+          break;
+        }
+      }
+    }
+
+    // Mechanical Traps: Spike traps, Dart Turrets, Explosive Rune Mines
+    const trapScale = 1 + (this.floor - 1) * 0.26;
+    for (const tr of this.traps) {
+      if (tr.kind === 'spike') {
+        const t = (this.elapsed + (tr.phase || 0)) % 4.0;
+        if (t >= 2.7) {
+          for (const p of alivePlayers) {
+            if (p.rollTimer <= 0 && Math.hypot(p.x - tr.x, p.z - tr.z) < 1.05) {
+              this._damagePlayer(p, Math.round(16 * trapScale));
+            }
+          }
+        }
+      } else if (tr.kind === 'turret') {
+        tr.cooldown -= dt;
+        if (tr.cooldown <= 0) {
+          tr.cooldown = tr.interval || 2.5;
+          const nearPlayer = alivePlayers.some((p) => Math.hypot(p.x - tr.x, p.z - tr.z) < 22);
+          if (nearPlayer) {
+            const spd = 14.5;
+            const vx = tr.dirX * spd;
+            const vz = tr.dirZ * spd;
+            const sx = tr.x + tr.dirX * 0.85;
+            const sz = tr.z + tr.dirZ * 0.85;
+            this._spawnProjectile({
+              x: sx,
+              z: sz,
+              vx,
+              vz,
+              damage: Math.round(18 * trapScale),
+              isEnemy: true,
+              color: 0xff6238,
+              life: 1.85,
+            });
+            this.net.broadcast({ type: 'event', kind: 'arrow', x: sx, z: sz, vx, vz, enemy: true, color: 0xff6238 });
+          }
+        }
+      } else if (tr.kind === 'mine' && !tr.exploded) {
+        if (!tr.armed) {
+          const hitP = alivePlayers.some((p) => Math.hypot(p.x - tr.x, p.z - tr.z) < 1.2);
+          let hitE = false;
+          if (!hitP) {
+            for (const en of this.enemies.values()) {
+              if (en.hp > 0 && Math.hypot(en.x - tr.x, en.z - tr.z) < 1.2) {
+                hitE = true;
+                break;
+              }
+            }
+          }
+          if (hitP || hitE) {
+            tr.armed = true;
+            tr.fuse = 0.85;
+            sfx.click();
+            this._broadcastAndShowDmg(tr.x, tr.z, '💣 地雷引爆!', 'hurt');
+          }
+        } else {
+          tr.fuse -= dt;
+          if (tr.fuse <= 0) {
+            tr.exploded = true;
+            if (tr.visual) this.worldGroup.remove(tr.visual.root);
+            this._spawnRingVfx(tr.x, tr.z, 0xff5522, 3.4);
+            this._spawnVoxelBurst(tr.x, 0.7, tr.z, 0xff9b38, 16);
+            sfx.explode();
+            this.screenShake = Math.max(this.screenShake, 0.34);
+            this.net.broadcast({ type: 'event', kind: 'mine_boom', idx: tr.idx, x: tr.x, z: tr.z });
+            alivePlayers.forEach((p) => {
+              if (Math.hypot(p.x - tr.x, p.z - tr.z) <= 3.4) {
+                this._damagePlayer(p, Math.round(28 * trapScale));
+              }
+            });
+            // Mines also blast nearby monsters if players lure them in!
+            const enemyMineDmg = Math.round(75 * (1 + (this.floor - 1) * 0.4));
+            for (const en of [...this.enemies.values()]) {
+              if (en.hp <= 0) continue;
+              const dx = en.x - tr.x;
+              const dz = en.z - tr.z;
+              const d = Math.hypot(dx, dz);
+              if (d <= 3.6 + en.radius) {
+                this._damageEnemy(en, enemyMineDmg, null, true, dx / (d || 1), dz / (d || 1), 1.4);
+              }
+            }
+          }
+        }
+      }
+    }
 
     for (let i = this.totems.length - 1; i >= 0; i--) {
       const t = this.totems[i];
@@ -1655,24 +1928,59 @@ class VoxelDungeonsGame {
         if (Math.hypot(p.x - ch.x, p.z - ch.z) < 1.85) {
           ch.opened = true;
           ch.visual.setOpened(true);
-          sfx.loot(ch.tier === 'rare' ? 'rare' : 'common');
-          this._spawnVoxelBurst(ch.x, 0.9, ch.z, 0xffd24c, 12);
-          this._spawnDrop({ kind: 'emerald', amount: 15 + this.floor * 5, x: ch.x - 0.6, z: ch.z + 0.7 });
-          const slot = EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)];
-          const item = generateItem(
-            slot,
-            this.floor,
-            ch.tier === 'rare' ? (Math.random() < 0.42 ? 'unique' : 'rare') : null
-          );
-          this._spawnDrop({ kind: 'item', item, x: ch.x + 0.6, z: ch.z + 0.7 });
+          const isVaultMythic = ch.tier === 'vault_mythic';
+          const isVault = ch.tier === 'vault';
+          sfx.loot(isVaultMythic ? 'mythic' : isVault ? 'unique' : ch.tier === 'rare' ? 'rare' : 'common');
+          this._spawnVoxelBurst(ch.x, 0.9, ch.z, isVaultMythic ? 0xff4238 : 0xffd24c, isVaultMythic ? 22 : 12);
+
+          const emBase = isVaultMythic ? 60 + this.floor * 12 : isVault ? 35 + this.floor * 8 : 15 + this.floor * 5;
+          this._spawnDrop({ kind: 'emerald', amount: emBase, x: ch.x - 0.65, z: ch.z + 0.75 });
+
+          const pickSlot = () => (Math.random() < 0.55 ? 'weapon' : EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)]);
+          const primaryForced = isVaultMythic
+            ? Math.random() < 0.48
+              ? 'mythic'
+              : 'unique'
+            : isVault
+              ? Math.random() < 0.25
+                ? 'mythic'
+                : 'unique'
+              : ch.tier === 'rare'
+                ? Math.random() < 0.42
+                  ? 'unique'
+                  : 'rare'
+                : null;
+          const item = generateItem(pickSlot(), this.floor, primaryForced);
+          this._spawnDrop({ kind: 'item', item, x: ch.x + 0.65, z: ch.z + 0.75 });
+
+          let gotMythic = item.rarity === 'mythic';
+          if (isVaultMythic) {
+            const bonusItem = generateItem(pickSlot(), this.floor, Math.random() < 0.28 ? 'mythic' : 'unique');
+            this._spawnDrop({ kind: 'item', item: bonusItem, x: ch.x, z: ch.z + 1.3 });
+            if (bonusItem.rarity === 'mythic') gotMythic = true;
+          }
+
           const consIds = Object.keys(CONSUMABLES);
-          this._spawnDrop({
-            kind: 'consumable',
-            consumableId: consIds[Math.floor(Math.random() * consIds.length)],
-            x: ch.x,
-            z: ch.z + 1.0,
-          });
-          this.ui.lootNotice('📦 開啟地牢寶箱！', 'unique');
+          const consCount = isVaultMythic ? 2 : 1;
+          for (let c = 0; c < consCount; c++) {
+            this._spawnDrop({
+              kind: 'consumable',
+              consumableId: consIds[Math.floor(Math.random() * consIds.length)],
+              x: ch.x + (c === 0 ? -0.35 : 0.35),
+              z: ch.z + 1.05,
+            });
+          }
+
+          if (isVaultMythic) {
+            this.ui.toast(
+              gotMythic ? '🔴 黃金祕境主寶箱噴出神話紅裝光柱！！快撿！' : '👑 開啟黃金祕境主寶箱！大量傳說神裝噴出！',
+              gotMythic ? 'warn' : 'good'
+            );
+          } else if (isVault) {
+            this.ui.lootNotice(gotMythic ? '🔴 祕境寶箱爆出紅裝！' : '✨ 開啟祕境黃金寶箱！', gotMythic ? 'mythic' : 'unique');
+          } else {
+            this.ui.lootNotice('📦 開啟地牢寶箱！', 'unique');
+          }
           break;
         }
       }
@@ -1755,6 +2063,7 @@ class VoxelDungeonsGame {
         const dz = target.z - en.z;
         const dist = bestDist || 0.001;
         en.rotY = lerpAngle(en.rotY, Math.atan2(dx, dz), dt * 10);
+        const effSpeed = en.speed * (!en.isBoss && getTerrainAt(this.dungeon, en.x, en.z) === 6 ? 0.68 : 1.0);
 
         if (cfg.exploder) {
           if (dist < cfg.attackRange || en.fuseTimer > 0) {
@@ -1773,15 +2082,15 @@ class VoxelDungeonsGame {
               continue;
             }
           } else {
-            moveWithSlide(this.dungeon, en, (dx / dist) * en.speed * dt, (dz / dist) * en.speed * dt, en.radius);
+            moveWithSlide(this.dungeon, en, (dx / dist) * effSpeed * dt, (dz / dist) * effSpeed * dt, en.radius);
             moving = true;
           }
         } else if (cfg.ranged) {
           if (dist > cfg.preferredDist + 1.2) {
-            moveWithSlide(this.dungeon, en, (dx / dist) * en.speed * dt, (dz / dist) * en.speed * dt, en.radius);
+            moveWithSlide(this.dungeon, en, (dx / dist) * effSpeed * dt, (dz / dist) * effSpeed * dt, en.radius);
             moving = true;
           } else if (dist < cfg.preferredDist - 1.8) {
-            moveWithSlide(this.dungeon, en, (-dx / dist) * en.speed * 0.7 * dt, (-dz / dist) * en.speed * 0.7 * dt, en.radius);
+            moveWithSlide(this.dungeon, en, (-dx / dist) * effSpeed * 0.7 * dt, (-dz / dist) * effSpeed * 0.7 * dt, en.radius);
             moving = true;
           }
           if (dist <= cfg.attackRange && en.attackCd <= 0) {
@@ -1846,7 +2155,7 @@ class VoxelDungeonsGame {
             });
           } else {
             // Summon 2 reinforcements periodically in enraged phase (capped to keep 60fps smooth)
-            if (en.enraged && en.summonCd <= 0 && this.enemies.size < 34) {
+            if (en.enraged && en.summonCd <= 0 && this.enemies.size < 75) {
               en.summonCd = 14.0;
               this._broadcastAndShowDmg(en.x, en.z, '召喚援軍!', 'hurt');
               const pool = ['zombie', 'skeleton', 'boomer'];
@@ -1882,7 +2191,7 @@ class VoxelDungeonsGame {
               });
               sfx.bow();
             } else if (dist > cfg.attackRange) {
-              moveWithSlide(this.dungeon, en, (dx / dist) * en.speed * dt, (dz / dist) * en.speed * dt, en.radius);
+              moveWithSlide(this.dungeon, en, (dx / dist) * effSpeed * dt, (dz / dist) * effSpeed * dt, en.radius);
               moving = true;
             } else if (en.attackCd <= 0) {
               // Start telegraphed seismic slam!
@@ -1895,7 +2204,7 @@ class VoxelDungeonsGame {
           }
         } else {
           if (dist > cfg.attackRange) {
-            moveWithSlide(this.dungeon, en, (dx / dist) * en.speed * dt, (dz / dist) * en.speed * dt, en.radius);
+            moveWithSlide(this.dungeon, en, (dx / dist) * effSpeed * dt, (dz / dist) * effSpeed * dt, en.radius);
             moving = true;
           } else if (en.attackCd <= 0) {
             en.attackCd = cfg.attackCooldown;
@@ -1967,7 +2276,9 @@ class VoxelDungeonsGame {
       let hit = pr.life <= 0;
       const gx = Math.floor(pr.x / 2);
       const gy = Math.floor(pr.z / 2);
-      if (!hit && this.dungeon.grid[gy]?.[gx] !== 1) hit = true;
+      const cell = this.dungeon.grid[gy]?.[gx];
+      // Fly cleanly over floor(1), lava(4), bridge(5), bog(6), unlocked vault(8); stop on wall(0), pillar(2), locked gate(7)
+      if (!hit && cell !== 1 && cell !== 4 && cell !== 5 && cell !== 6 && cell !== 8) hit = true;
 
       if (!hit && !pr.visualOnly && this.net.isHost()) {
         if (pr.isEnemy) {
@@ -2081,6 +2392,8 @@ class VoxelDungeonsGame {
       this.net.broadcast({
         type: 'snapshot',
         portal: this.portalOpen,
+        swMask: this._getSwitchMask(),
+        sec: this.secretOpen ? 1 : 0,
         players: [...this.players.values()].map((p) => ({
           id: p.id,
           x: Number(p.x.toFixed(2)),
@@ -2140,6 +2453,7 @@ class VoxelDungeonsGame {
 
     this._updateLocalPlayer(dt);
     this._updateRemotePlayers(dt);
+    this._updateMechanismsVisuals(dt);
 
     if (this.started) {
       if (this.net.isHost()) this._updateAuthoritativeWorld(dt);
@@ -2170,9 +2484,11 @@ class VoxelDungeonsGame {
       this.heroLantern.position.set(me.x, 3.2, me.z);
 
       const ch = getStoryForFloor(this.floor);
+      const doneSw = this.switches.filter((s) => s.activated).length;
+      const swLabel = this.secretOpen ? '✨黃金祕境已開' : `⚡符文機關 ${doneSw}/${this.switches.length}`;
       const objective = this.portalOpen
-        ? 'Boss 已擊敗！前往翡翠傳送門進入下一章'
-        : `${ch.chapterTitle} · 剩餘敵人 ${this.enemies.size} 隻`;
+        ? `Boss 已擊敗！前往傳送門 · ${swLabel}`
+        : `${ch.chapterTitle} · 敵人 ${this.enemies.size} · ${swLabel}`;
 
       this.ui.updateHud(this.save, me.hp, me.maxHp, this.floor, this.dungeon.biome.name, objective, {
         art0: me.artCd[0],
@@ -2188,7 +2504,9 @@ class VoxelDungeonsGame {
         [...this.players.values()],
         [...this.enemies.values()],
         [...this.chests.values()],
-        this.portalOpen
+        this.portalOpen,
+        this.switches,
+        this.secretOpen
       );
     }
 

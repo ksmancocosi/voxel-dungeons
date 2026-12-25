@@ -327,3 +327,61 @@ export function getChestTexture() {
   cache.set('chest32', tex);
   return tex;
 }
+
+export function getTerrainTexture(kind = 'lava') {
+  const key = `terrain_${kind}`;
+  if (cache.has(key)) return cache.get(key);
+
+  const tex = makePixelCanvas(32, (ctx) => {
+    const rand = seededRand(kind === 'lava' ? 777 : kind === 'bridge' ? 555 : kind === 'vault' ? 999 : 333);
+    if (kind === 'lava') {
+      ctx.fillStyle = '#d93814';
+      ctx.fillRect(0, 0, 32, 32);
+      for (let i = 0; i < 42; i++) {
+        ctx.fillStyle = rand() > 0.45 ? '#ff7b1c' : '#ffcf38';
+        ctx.fillRect(Math.floor(rand() * 28), Math.floor(rand() * 28), 3 + Math.floor(rand() * 4), 2 + Math.floor(rand() * 3));
+      }
+      ctx.fillStyle = '#7a1808';
+      for (let i = 0; i < 16; i++) {
+        ctx.fillRect(Math.floor(rand() * 30), Math.floor(rand() * 30), 2, 2);
+      }
+    } else if (kind === 'bridge') {
+      ctx.fillStyle = '#7d5029';
+      ctx.fillRect(0, 0, 32, 32);
+      for (let y = 0; y < 32; y += 8) {
+        ctx.fillStyle = '#593618';
+        ctx.fillRect(0, y + 7, 32, 1);
+        ctx.fillStyle = '#966538';
+        ctx.fillRect(0, y, 32, 1);
+      }
+      // Side iron rivets
+      ctx.fillStyle = '#383432';
+      for (let y = 3; y < 32; y += 8) {
+        ctx.fillRect(2, y, 2, 2);
+        ctx.fillRect(28, y, 2, 2);
+      }
+    } else if (kind === 'bog') {
+      ctx.fillStyle = '#314a3b';
+      ctx.fillRect(0, 0, 32, 32);
+      for (let i = 0; i < 36; i++) {
+        ctx.fillStyle = rand() > 0.4 ? '#4a7058' : '#22362a';
+        ctx.fillRect(Math.floor(rand() * 29), Math.floor(rand() * 29), 3, 2);
+      }
+      ctx.fillStyle = '#7bf59e';
+      for (let i = 0; i < 8; i++) {
+        ctx.fillRect(Math.floor(rand() * 30), Math.floor(rand() * 30), 2, 2);
+      }
+    } else if (kind === 'vault') {
+      ctx.fillStyle = '#695328';
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = '#cfa036';
+      ctx.fillRect(1, 1, 30, 30);
+      ctx.fillStyle = '#4f3c1b';
+      ctx.fillRect(4, 4, 24, 24);
+      ctx.fillStyle = '#f5cb56';
+      ctx.fillRect(12, 12, 8, 8);
+    }
+  });
+  cache.set(key, tex);
+  return tex;
+}
