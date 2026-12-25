@@ -19,6 +19,7 @@ import {
   buildLootDropMesh,
   buildProjectileMesh,
   buildSlashArcMesh,
+  buildTelegraphRingMesh,
   buildVoxelHero,
 } from './models.js';
 import { InputController } from './controls.js';
@@ -454,39 +455,8 @@ class VoxelDungeonsGame {
     }
 
     if (this.net.isHost()) {
-      const floorScale = 1 + (floor - 1) * 0.36;
-      const squadScale = 1 + (this.players.size - 1) * 0.35;
       this.dungeon.enemySpawns.forEach((sp) => {
-        const cfg = ENEMY_TYPES[sp.type];
-        const eid = `e_${this.nextEntityId++}`;
-        const maxHp = Math.round(cfg.maxHp * floorScale * squadScale);
-        const visual = buildEnemyMesh(sp.type);
-        visual.root.position.set(sp.x, 0, sp.z);
-        visual.setHpRatio(1);
-        this.worldGroup.add(visual.root);
-
-        this.enemies.set(eid, {
-          id: eid,
-          type: sp.type,
-          name: cfg.boss ? this.dungeon.biome.bossTitle : cfg.name,
-          isBoss: Boolean(cfg.boss),
-          x: sp.x,
-          z: sp.z,
-          tx: sp.x,
-          tz: sp.z,
-          rotY: 0,
-          hp: maxHp,
-          maxHp,
-          damage: Math.round(cfg.damage * (1 + (floor - 1) * 0.23)),
-          speed: cfg.speed,
-          radius: cfg.radius,
-          attackCd: 0.6 + Math.random() * 0.8,
-          flashTimer: 0,
-          fuseTimer: 0,
-          freezeTimer: 0,
-          aggro: false,
-          visual,
-        });
+        this._spawnEnemy(sp.type, sp.x, sp.z);
       });
     }
 
@@ -506,6 +476,52 @@ class VoxelDungeonsGame {
     if (this.started && floor > 1) {
       this._triggerFloorIntroStory(floor);
     }
+  }
+
+  _spawnEnemy(type, x, z, aggroNow = false) {
+    const cfg = ENEMY_TYPES[type] || ENEMY_TYPES.zombie;
+    const isBoss = Boolean(cfg.boss);
+    const floorScale = isBoss ? 1 + (this.floor - 1) * 0.55 : 1 + (this.floor - 1) * 0.42;
+    const squadScale = 1 + (this.players.size - 1) * (isBoss ? 0.45 : 0.35);
+    const maxHp = Math.round(cfg.maxHp * floorScale * squadScale);
+    const eid = `e_${this.nextEntityId++}`;
+    const visual = buildEnemyMesh(type);
+    visual.root.position.set(x, 0, z);
+    visual.setHpRatio(1);
+    this.worldGroup.add(visual.root);
+
+    const enemy = {
+      id: eid,
+      type,
+      name: isBoss ? this.dungeon.biome.bossTitle : cfg.name,
+      isBoss,
+      x,
+      z,
+      tx: x,
+      tz: z,
+      rotY: 0,
+      hp: maxHp,
+      maxHp,
+      damage: Math.round(cfg.damage * (1 + (this.floor - 1) * (isBoss ? 0.3 : 0.25))),
+      speed: cfg.speed,
+      radius: cfg.radius,
+      attackCd: 0.6 + Math.random() * 0.7,
+      fireballCd: 2.6,
+      summonCd: 9.0,
+      chargeCd: 5.5,
+      chargeTimer: 0,
+      chargeDirX: 0,
+      chargeDirZ: 0,
+      slamWindup: 0,
+      enraged: false,
+      flashTimer: 0,
+      fuseTimer: 0,
+      freezeTimer: 0,
+      aggro: aggroNow,
+      visual,
+    };
+    this.enemies.set(eid, enemy);
+    return enemy;
   }
 
   _serializePlayersRoster() {
@@ -723,6 +739,7 @@ class VoxelDungeonsGame {
         en.maxHp = es.mhp;
         en.fuseTimer = es.ft || 0;
         en.freezeTimer = es.fr || 0;
+        en.enraged = Boolean(es.enr);
       }
       en.visual.setHpRatio(en.hp / Math.max(1, en.maxHp));
     });
@@ -754,8 +771,11 @@ class VoxelDungeonsGame {
 
   _applyHostEvent(ev) {
     if (ev.kind === 'slash') {
-      this._spawnSlashVfx(ev.x, ev.z, ev.rotY, ev.color, ev.range, ev.combo === 2);
+      const fullCircle = ev.combo === 2 && ev.style !== 'whip' && ev.style !== 'gauntlets';
+      this._spawnSlashVfx(ev.x, ev.z, ev.rotY, ev.color, ev.range, fullCircle, ev.style || 'sword');
       sfx.swing(ev.combo || 0);
+    } else if (ev.kind === 'telegraph') {
+      this._spawnTelegraphVfx(ev.x, ev.z, ev.radius || 5.0, ev.duration || 0.55);
     } else if (ev.kind === 'dmg') {
       this._spawnWorldFloat(ev.x, 1.85, ev.z, ev.text, ev.cls);
       this._spawnVoxelBurst(ev.x, 1.0, ev.z, ev.cls === 'crit' ? 0xffd047 : ev.cls === 'frost' ? 0x8eeeff : 0xe8e2d8, ev.cls === 'crit' ? 9 : 5);
@@ -774,7 +794,7 @@ class VoxelDungeonsGame {
       this._spawnTotemVfx(ev.x, ev.z);
       sfx.potion();
     } else if (ev.kind === 'arrow') {
-      this._spawnVisualArrow(ev.x, ev.z, ev.vx, ev.vz, ev.enemy);
+      this._spawnVisualArrow(ev.x, ev.z, ev.vx, ev.vz, ev.enemy, Boolean(ev.fireball));
       if (!ev.enemy) sfx.bow();
     } else if (ev.kind === 'floor_clear') {
       this.floorCleared = true;
@@ -1097,9 +1117,18 @@ class VoxelDungeonsGame {
       player.combo = combo;
 
       const wTmpl = getTemplate('weapon', player.stats.weaponTemplateId);
+      const wStyle = wTmpl.style || 'sword';
       const isFinisher = combo === 2;
       const slashColor = isFinisher ? 0xffcb57 : wTmpl.glow || wTmpl.color;
-      this._spawnSlashVfx(player.x, player.z, rotY, slashColor, player.stats.attackRange + (isFinisher ? 0.45 : 0), isFinisher);
+      const vfxRange = player.stats.attackRange + (isFinisher && wStyle !== 'whip' ? 0.45 : 0);
+
+      // Gauntlets step forward slightly on each punch for snappy brawling feel
+      if (wStyle === 'gauntlets') {
+        moveWithSlide(this.dungeon, player, Math.sin(rotY) * 0.26, Math.cos(rotY) * 0.26, 0.42);
+      }
+
+      const fullCircle = isFinisher && wStyle !== 'whip' && wStyle !== 'gauntlets';
+      this._spawnSlashVfx(player.x, player.z, rotY, slashColor, vfxRange, fullCircle, wStyle);
       sfx.swing(combo);
       this.net.broadcast({
         type: 'event',
@@ -1108,32 +1137,36 @@ class VoxelDungeonsGame {
         z: player.z,
         rotY,
         color: slashColor,
-        range: player.stats.attackRange + (isFinisher ? 0.45 : 0),
+        range: vfxRange,
         combo,
+        style: wStyle,
       });
 
       const fwdX = Math.sin(rotY);
       const fwdZ = Math.cos(rotY);
-      const comboMult = isFinisher ? 1.48 : 1.0;
+      const comboMult = isFinisher ? (wStyle === 'greataxe' || wStyle === 'claymore' ? 1.62 : 1.48) : 1.0;
       const elixirMult = player.elixirTimer > 0 ? 1.25 : 1.0;
+      const heavyKb = wStyle === 'greataxe' || wStyle === 'claymore' ? 1.15 : wStyle === 'whip' ? 0.65 : 0.45;
 
       for (const en of this.enemies.values()) {
         if (en.hp <= 0) continue;
         const dx = en.x - player.x;
         const dz = en.z - player.z;
         const dist = Math.hypot(dx, dz);
-        const reach = player.stats.attackRange + en.radius + (isFinisher ? 0.75 : 0.38);
+        const reach = player.stats.attackRange + en.radius + (fullCircle ? 0.75 : 0.38);
         if (dist > reach) continue;
 
         const nx = dx / (dist || 1);
         const nz = dz / (dist || 1);
         const dot = fwdX * nx + fwdZ * nz;
         const angle = Math.acos(Math.max(-1, Math.min(1, dot)));
-        if (isFinisher || angle <= player.stats.attackArc * 0.74 || dist < 1.3) {
+        const whipHit = wStyle === 'whip' && dot > 0.76 && Math.abs(fwdX * dz - fwdZ * dx) <= 1.25 + en.radius;
+
+        if (fullCircle || whipHit || angle <= player.stats.attackArc * 0.74 || dist < 1.3) {
           const isCrit = player.guaranteedCrit || Math.random() < player.stats.critChance;
           if (player.guaranteedCrit) player.guaranteedCrit = false;
           const dmg = Math.round(player.stats.meleeDamage * comboMult * elixirMult * (isCrit ? 2.2 : 1.0));
-          this._damageEnemy(en, dmg, player, isCrit, nx, nz, isFinisher ? 1.05 : 0.48);
+          this._damageEnemy(en, dmg, player, isCrit, nx, nz, isFinisher ? heavyKb * 1.4 : heavyKb);
 
           if (player.stats.lightningMult > 0 && Math.random() < 0.3) {
             this._triggerLightningChain(en, Math.round(player.stats.meleeDamage * player.stats.lightningMult), player);
@@ -1203,7 +1236,7 @@ class VoxelDungeonsGame {
       sfx.hit(isCrit);
       if (isCrit) {
         this.screenShake = Math.max(this.screenShake, 0.16);
-        this.hitStopTimer = 0.032; // Crisp hit-stop feel!
+        this.hitStopTimer = 0.032;
       }
     }
 
@@ -1214,8 +1247,14 @@ class VoxelDungeonsGame {
     }
   }
 
+  _pickDropSlot() {
+    // 40% weapon chance so players quickly discover swords, gauntlets, axes, whips, greatswords & greataxes
+    if (Math.random() < 0.4) return 'weapon';
+    return EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)];
+  }
+
   _onEnemyKilled(enemy, killer) {
-    this._spawnVoxelBurst(enemy.x, 1.0, enemy.z, enemy.isBoss ? 0xff5929 : 0x69b865, enemy.isBoss ? 22 : 10);
+    this._spawnVoxelBurst(enemy.x, 1.0, enemy.z, enemy.isBoss ? 0xff5929 : 0x69b865, enemy.isBoss ? 24 : 10);
     this.worldGroup.remove(enemy.visual.root);
     this.enemies.delete(enemy.id);
 
@@ -1233,18 +1272,16 @@ class VoxelDungeonsGame {
     const emAmount = cfg.emeralds[0] + Math.floor(Math.random() * (cfg.emeralds[1] - cfg.emeralds[0] + 1));
     this._spawnDrop({ kind: 'emerald', amount: emAmount, x: enemy.x, z: enemy.z });
 
-    // Chance to drop a combat consumable!
     if (Math.random() < (enemy.isBoss ? 1.0 : 0.16)) {
       const consIds = Object.keys(CONSUMABLES);
       const cid = consIds[Math.floor(Math.random() * consIds.length)];
       this._spawnDrop({ kind: 'consumable', consumableId: cid, x: enemy.x - 0.65, z: enemy.z + 0.65 });
     }
 
-    // 6-slot gear drop roll
-    const dropChance = enemy.isBoss ? 1.0 : 0.28;
+    const dropChance = enemy.isBoss ? 1.0 : 0.25;
     if (Math.random() < dropChance) {
-      const slot = EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)];
-      const forced = enemy.isBoss ? (Math.random() < 0.6 ? 'unique' : 'rare') : null;
+      const slot = this._pickDropSlot();
+      const forced = enemy.isBoss ? (Math.random() < 0.65 ? 'unique' : 'rare') : null;
       const item = generateItem(slot, this.floor, forced);
       this._spawnDrop({
         kind: 'item',
@@ -1254,8 +1291,8 @@ class VoxelDungeonsGame {
       });
 
       if (enemy.isBoss) {
-        const bonusSlot = EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)];
-        const bonusItem = generateItem(bonusSlot, this.floor, 'rare');
+        // Boss always rewards an extra guaranteed weapon drop!
+        const bonusItem = generateItem('weapon', this.floor, Math.random() < 0.5 ? 'unique' : 'rare');
         this._spawnDrop({ kind: 'item', item: bonusItem, x: enemy.x + 1.0, z: enemy.z - 0.8 });
       }
     }
@@ -1278,27 +1315,39 @@ class VoxelDungeonsGame {
   }
 
   _spawnProjectile(proj) {
-    const mesh = buildProjectileMesh(proj.isEnemy ? 0xff9e80 : 0xfff0b8, proj.isEnemy);
+    const mesh = buildProjectileMesh(proj.isEnemy ? 0xff9e80 : 0xfff0b8, proj.isEnemy, Boolean(proj.isFireball));
     mesh.position.set(proj.x, 0.95, proj.z);
     mesh.rotation.y = Math.atan2(proj.vx, proj.vz);
     this.worldGroup.add(mesh);
     this.projectiles.push({ ...proj, mesh });
   }
 
-  _spawnVisualArrow(x, z, vx, vz, isEnemy) {
-    const mesh = buildProjectileMesh(isEnemy ? 0xff9e80 : 0xfff0b8, isEnemy);
+  _spawnVisualArrow(x, z, vx, vz, isEnemy, isFireball = false) {
+    const mesh = buildProjectileMesh(isEnemy ? 0xff9e80 : 0xfff0b8, isEnemy, isFireball);
     mesh.position.set(x, 0.95, z);
     mesh.rotation.y = Math.atan2(vx, vz);
     this.worldGroup.add(mesh);
-    this.projectiles.push({ x, z, vx, vz, isEnemy, visualOnly: true, life: 0.75, mesh });
+    this.projectiles.push({ x, z, vx, vz, isEnemy, visualOnly: true, life: 0.9, mesh });
   }
 
-  _spawnSlashVfx(x, z, rotY, color, range, fullCircle = false) {
-    const mesh = buildSlashArcMesh(color, range, fullCircle);
-    mesh.position.set(x, 0.88, z);
-    mesh.rotation.z = -rotY + Math.PI / 2;
+  _spawnSlashVfx(x, z, rotY, color, range, fullCircle = false, style = 'sword') {
+    const mesh = buildSlashArcMesh(color, range, fullCircle, style);
+    if (style === 'whip') {
+      mesh.position.set(x, 0, z);
+      mesh.rotation.y = rotY;
+    } else {
+      mesh.position.set(x, 0.88, z);
+      mesh.rotation.z = -rotY + Math.PI / 2;
+    }
     this.worldGroup.add(mesh);
-    this.vfx.push({ mesh, age: 0, maxAge: fullCircle ? 0.24 : 0.18, type: 'slash' });
+    this.vfx.push({ mesh, age: 0, maxAge: fullCircle ? 0.24 : style === 'whip' ? 0.2 : 0.18, type: 'slash' });
+  }
+
+  _spawnTelegraphVfx(x, z, radius, duration = 0.55) {
+    const group = buildTelegraphRingMesh(radius);
+    group.position.set(x, 0, z);
+    this.worldGroup.add(group);
+    this.vfx.push({ mesh: group, age: 0, maxAge: duration, type: 'telegraph' });
   }
 
   _spawnRingVfx(x, z, color, maxRadius) {
@@ -1677,31 +1726,121 @@ class VoxelDungeonsGame {
             this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: en.damage, isEnemy: true, life: 1.4 });
             this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true });
           }
+        } else if (en.isBoss) {
+          // Multi-phase challenging Boss AI
+          if (!en.enraged && en.hp <= en.maxHp * 0.5) {
+            en.enraged = true;
+            en.speed *= 1.28;
+            this._broadcastAndShowDmg(en.x, en.z, '💢 狂暴覺醒!', 'hurt');
+            this.ui.toast(`⚠️ ${en.name} 進入狂暴二階段！攻勢大幅強化！`, 'warn');
+            this._spawnRingVfx(en.x, en.z, 0xff2b1a, 6.2);
+            sfx.explode();
+          }
+
+          en.fireballCd = Math.max(0, (en.fireballCd || 0) - dt);
+          en.summonCd = Math.max(0, (en.summonCd || 0) - dt);
+          en.chargeCd = Math.max(0, (en.chargeCd || 0) - dt);
+
+          // Active seismic slam windup
+          if (en.slamWindup > 0) {
+            en.slamWindup -= dt;
+            if (en.slamWindup <= 0) {
+              const slamRad = cfg.slamRadius + (en.enraged ? 0.9 : 0);
+              this._spawnRingVfx(en.x, en.z, 0xff421f, slamRad);
+              this._spawnVoxelBurst(en.x, 0.6, en.z, 0xff6229, 18);
+              sfx.explode();
+              this.screenShake = Math.max(this.screenShake, 0.36);
+              this.net.broadcast({ type: 'event', kind: 'ring', x: en.x, z: en.z, color: 0xff421f, radius: slamRad, sound: 'explode' });
+              alivePlayers.forEach((p) => {
+                if (Math.hypot(p.x - en.x, p.z - en.z) <= slamRad) {
+                  this._damagePlayer(p, Math.round(en.damage * (en.enraged ? 1.25 : 1.0)), en);
+                }
+              });
+              // Enraged slam also bursts 8 radial redstone fireballs!
+              if (en.enraged) {
+                for (let k = 0; k < 8; k++) {
+                  const ang = (k / 8) * Math.PI * 2;
+                  const vx = Math.sin(ang) * 11.5;
+                  const vz = Math.cos(ang) * 11.5;
+                  this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: Math.round(en.damage * 0.68), isEnemy: true, isFireball: true, life: 1.5 });
+                  this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true, fireball: true });
+                }
+              }
+            }
+          } else if (en.chargeTimer > 0) {
+            // Enraged bull-rush charge!
+            en.chargeTimer -= dt;
+            const rushSpd = 12.2;
+            moveWithSlide(this.dungeon, en, en.chargeDirX * rushSpd * dt, en.chargeDirZ * rushSpd * dt, en.radius);
+            moving = true;
+            alivePlayers.forEach((p) => {
+              if (Math.hypot(p.x - en.x, p.z - en.z) <= en.radius + 0.95) {
+                this._damagePlayer(p, Math.round(en.damage * 0.95), en);
+              }
+            });
+          } else {
+            // Summon 2 reinforcements periodically in enraged phase (capped to keep 60fps smooth)
+            if (en.enraged && en.summonCd <= 0 && this.enemies.size < 34) {
+              en.summonCd = 14.0;
+              this._broadcastAndShowDmg(en.x, en.z, '召喚援軍!', 'hurt');
+              const pool = ['zombie', 'skeleton', 'boomer'];
+              for (let s = 0; s < 2; s++) {
+                const ang = Math.random() * Math.PI * 2;
+                const sx = en.x + Math.cos(ang) * 2.8;
+                const sz = en.z + Math.sin(ang) * 2.8;
+                const chosen = pool[Math.floor(Math.random() * pool.length)];
+                this._spawnEnemy(chosen, sx, sz, true);
+                this._spawnRingVfx(sx, sz, 0xff5a2b, 2.0);
+              }
+            }
+
+            // Enraged bull-rush trigger at mid distance
+            if (en.enraged && en.chargeCd <= 0 && dist > 4.2 && dist < 11.5) {
+              en.chargeCd = 6.2;
+              en.chargeTimer = 0.55;
+              en.chargeDirX = dx / dist;
+              en.chargeDirZ = dz / dist;
+              this._broadcastAndShowDmg(en.x, en.z, '衝鋒猛撞!', 'hurt');
+              sfx.roll();
+            } else if (en.fireballCd <= 0 && dist > 3.5 && dist < 13.5) {
+              // Triple redstone fireball fan!
+              en.fireballCd = en.enraged ? 2.6 : 3.6;
+              const baseAng = Math.atan2(dx, dz);
+              const spreads = en.enraged ? [-0.36, -0.18, 0, 0.18, 0.36] : [-0.24, 0, 0.24];
+              spreads.forEach((off) => {
+                const ang = baseAng + off;
+                const vx = Math.sin(ang) * 12.2;
+                const vz = Math.cos(ang) * 12.2;
+                this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: Math.round(en.damage * 0.72), isEnemy: true, isFireball: true, life: 1.5 });
+                this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true, fireball: true });
+              });
+              sfx.bow();
+            } else if (dist > cfg.attackRange) {
+              moveWithSlide(this.dungeon, en, (dx / dist) * en.speed * dt, (dz / dist) * en.speed * dt, en.radius);
+              moving = true;
+            } else if (en.attackCd <= 0) {
+              // Start telegraphed seismic slam!
+              en.attackCd = en.enraged ? 1.55 : 2.15;
+              en.slamWindup = en.enraged ? 0.48 : 0.6;
+              const slamRad = cfg.slamRadius + (en.enraged ? 0.9 : 0);
+              this._spawnTelegraphVfx(en.x, en.z, slamRad, en.slamWindup);
+              this.net.broadcast({ type: 'event', kind: 'telegraph', x: en.x, z: en.z, radius: slamRad, duration: en.slamWindup });
+            }
+          }
         } else {
           if (dist > cfg.attackRange) {
             moveWithSlide(this.dungeon, en, (dx / dist) * en.speed * dt, (dz / dist) * en.speed * dt, en.radius);
             moving = true;
           } else if (en.attackCd <= 0) {
             en.attackCd = cfg.attackCooldown;
-            if (en.isBoss) {
-              this._spawnRingVfx(en.x, en.z, 0xff4c24, cfg.slamRadius);
-              this._spawnVoxelBurst(en.x, 0.5, en.z, 0xff6229, 14);
-              sfx.explode();
-              this.screenShake = Math.max(this.screenShake, 0.3);
-              this.net.broadcast({ type: 'event', kind: 'ring', x: en.x, z: en.z, color: 0xff4c24, radius: cfg.slamRadius, sound: 'explode' });
-              alivePlayers.forEach((p) => {
-                if (Math.hypot(p.x - en.x, p.z - en.z) <= cfg.slamRadius) this._damagePlayer(p, en.damage, en);
-              });
-            } else {
-              this._damagePlayer(target, en.damage, en);
-            }
+            this._damagePlayer(target, en.damage, en);
           }
         }
       }
 
       en.visual.root.position.set(en.x, 0, en.z);
       en.visual.root.rotation.y = en.rotY;
-      en.visual.setFlash(en.flashTimer > 0, en.fuseTimer > 0 ? en.fuseTimer / (cfg.fuseTime || 1) : 0, en.freezeTimer > 0);
+      en.visual.setFlash(en.flashTimer > 0, en.fuseTimer > 0 ? en.fuseTimer / (cfg.fuseTime || 1) : 0, en.freezeTimer > 0, Boolean(en.enraged));
       en.visual.animate(this.elapsed, moving && en.freezeTimer <= 0);
     }
 
@@ -1741,7 +1880,7 @@ class VoxelDungeonsGame {
       en.flashTimer = Math.max(0, en.flashTimer - dt);
       en.visual.root.position.set(en.x, 0, en.z);
       en.visual.root.rotation.y = en.rotY;
-      en.visual.setFlash(en.flashTimer > 0, en.fuseTimer > 0 ? en.fuseTimer : 0, en.freezeTimer > 0);
+      en.visual.setFlash(en.flashTimer > 0, en.fuseTimer > 0 ? en.fuseTimer : 0, en.freezeTimer > 0, Boolean(en.enraged));
       en.visual.animate(this.elapsed, Math.hypot(dx, dz) > 0.04 && en.freezeTimer <= 0);
       if (en.isBoss && en.hp > 0) activeBoss = en;
     }
@@ -1764,7 +1903,7 @@ class VoxelDungeonsGame {
       if (!hit && !pr.visualOnly && this.net.isHost()) {
         if (pr.isEnemy) {
           for (const pl of this.players.values()) {
-            if (!pl.dead && Math.hypot(pl.x - pr.x, pl.z - pr.z) < 0.7) {
+            if (!pl.dead && Math.hypot(pl.x - pr.x, pl.z - pr.z) < 0.72) {
               this._damagePlayer(pl, pr.damage);
               hit = true;
               break;
@@ -1802,8 +1941,17 @@ class VoxelDungeonsGame {
         continue;
       }
       if (fx.type === 'slash') {
-        fx.mesh.material.opacity = 0.84 * (1 - p);
-        fx.mesh.scale.setScalar(0.84 + p * 0.34);
+        if (fx.mesh.userData?.isWhip) {
+          fx.mesh.userData.fadeMat.opacity = 0.88 * (1 - p);
+          fx.mesh.scale.set(1 + p * 0.4, 1, 0.7 + p * 0.35);
+        } else {
+          fx.mesh.material.opacity = 0.84 * (1 - p);
+          fx.mesh.scale.setScalar(0.84 + p * 0.34);
+        }
+      } else if (fx.type === 'telegraph') {
+        if (fx.mesh.userData?.fill) {
+          fx.mesh.userData.fill.scale.setScalar(0.1 + p * 0.9);
+        }
       } else if (fx.type === 'ring') {
         fx.mesh.scale.setScalar(1 + p * fx.maxScale);
         fx.mesh.material.opacity = 0.85 * (1 - p);
@@ -1875,6 +2023,7 @@ class VoxelDungeonsGame {
           mhp: e.maxHp,
           ft: Number(e.fuseTimer.toFixed(2)),
           fr: Number((e.freezeTimer || 0).toFixed(2)),
+          enr: e.enraged ? 1 : 0,
         })),
         chests: [...this.chests.values()].map((c) => ({ id: c.id, o: c.opened })),
       });

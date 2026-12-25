@@ -19,65 +19,99 @@ export function buildWeaponMesh(weaponTemplate, rarity = 'common') {
 
   const bladeMat = new THREE.MeshStandardMaterial({
     color: bladeColor,
-    roughness: 0.35,
-    metalness: 0.45,
+    roughness: 0.34,
+    metalness: 0.48,
     emissive: isUnique ? weaponTemplate?.glow || bladeColor : 0x000000,
-    emissiveIntensity: isUnique ? 0.35 : 0,
+    emissiveIntensity: isUnique ? 0.38 : 0,
   });
   const handleMat = new THREE.MeshLambertMaterial({ color: accentColor });
 
+  if (style === 'gauntlets') {
+    // Bulky spiked boxing gauntlet wrapped around the fist
+    const glove = makeBox(0.32, 0.32, 0.36, bladeMat);
+    glove.position.set(0, -0.02, 0.06);
+    const cuff = makeBox(0.34, 0.14, 0.28, handleMat);
+    cuff.position.set(0, 0.14, 0.02);
+    const spikes = [-0.1, 0, 0.1];
+    spikes.forEach((sx) => {
+      const sp = makeBox(0.06, 0.08, 0.14, handleMat);
+      sp.position.set(sx, -0.02, 0.26);
+      group.add(sp);
+    });
+    group.add(glove, cuff);
+    return group;
+  }
+
+  if (style === 'whip') {
+    // Segmented voxel whip that coils forward
+    const handle = makeBox(0.11, 0.11, 0.42, handleMat);
+    handle.position.set(0, 0, 0.18);
+    group.add(handle);
+    for (let i = 0; i < 6; i++) {
+      const seg = makeBox(0.08 - i * 0.005, 0.08 - i * 0.005, 0.3, bladeMat);
+      seg.position.set(Math.sin(i * 0.85) * 0.12, -i * 0.03, 0.45 + i * 0.25);
+      seg.rotation.y = Math.cos(i * 0.85) * 0.35;
+      group.add(seg);
+    }
+    const tip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 0.12, 0.2),
+      new THREE.MeshBasicMaterial({ color: weaponTemplate?.glow || bladeColor })
+    );
+    tip.position.set(0.04, -0.18, 1.98);
+    group.add(tip);
+    return group;
+  }
+
+  // Standard grip
   const handle = makeBox(0.11, 0.36, 0.11, handleMat);
   handle.position.set(0, -0.04, 0.12);
   handle.rotation.x = Math.PI / 2;
   group.add(handle);
 
   if (style === 'axe') {
-    const shaft = makeBox(0.11, 0.11, 1.12, handleMat);
-    shaft.position.set(0, 0, 0.54);
-    const headA = makeBox(0.14, 0.52, 0.44, bladeMat);
-    headA.position.set(0, 0.2, 0.88);
-    const headB = makeBox(0.14, 0.38, 0.36, bladeMat);
-    headB.position.set(0, -0.18, 0.88);
-    group.add(shaft, headA, headB);
-  } else if (style === 'hammer') {
-    const shaft = makeBox(0.12, 0.12, 1.15, handleMat);
-    shaft.position.set(0, 0, 0.56);
-    const head = makeBox(0.42, 0.48, 0.54, bladeMat);
-    head.position.set(0, 0.04, 1.02);
-    const band = makeBox(0.46, 0.12, 0.2, handleMat);
-    band.position.set(0, 0.04, 1.02);
-    group.add(shaft, head, band);
-  } else if (style === 'scythe') {
-    const shaft = makeBox(0.1, 0.1, 1.4, handleMat);
-    shaft.position.set(0, 0, 0.68);
-    const bladeA = makeBox(0.1, 0.72, 0.24, bladeMat);
-    bladeA.position.set(0, 0.3, 1.25);
-    bladeA.rotation.x = 0.28;
-    const bladeTip = makeBox(0.08, 0.36, 0.16, new THREE.MeshBasicMaterial({ color: accentColor }));
-    bladeTip.position.set(0, 0.62, 1.05);
-    bladeTip.rotation.x = 0.8;
-    group.add(shaft, bladeA, bladeTip);
-  } else if (style === 'dagger') {
-    const blade = makeBox(0.08, 0.16, 0.68, bladeMat);
-    blade.position.set(0, 0.02, 0.52);
-    const guard = makeBox(0.26, 0.1, 0.1, handleMat);
-    guard.position.set(0, 0.02, 0.24);
-    group.add(blade, guard);
-  } else if (style === 'claymore') {
-    const guard = makeBox(0.5, 0.14, 0.14, handleMat);
-    guard.position.set(0, 0.02, 0.28);
-    const blade = makeBox(0.13, 0.26, 1.42, bladeMat);
-    blade.position.set(0, 0.02, 1.02);
+    // Compact single-hand battle hatchet
+    const shaft = makeBox(0.1, 0.1, 0.96, handleMat);
+    shaft.position.set(0, 0, 0.48);
+    const blade = makeBox(0.12, 0.48, 0.42, bladeMat);
+    blade.position.set(0, 0.18, 0.78);
+    const backSpike = makeBox(0.1, 0.18, 0.18, handleMat);
+    backSpike.position.set(0, -0.12, 0.78);
+    group.add(shaft, blade, backSpike);
+  } else if (style === 'greataxe') {
+    // Massive two-handed double-bit greataxe
+    const shaft = makeBox(0.13, 0.13, 1.65, handleMat);
+    shaft.position.set(0, 0, 0.76);
+    const headTop = makeBox(0.16, 0.74, 0.62, bladeMat);
+    headTop.position.set(0, 0.26, 1.32);
+    const headBot = makeBox(0.16, 0.64, 0.56, bladeMat);
+    headBot.position.set(0, -0.24, 1.32);
     const core = new THREE.Mesh(
-      new THREE.BoxGeometry(0.15, 0.08, 1.12),
-      new THREE.MeshBasicMaterial({ color: 0xffdf7a })
+      new THREE.BoxGeometry(0.22, 0.24, 0.28),
+      new THREE.MeshBasicMaterial({ color: weaponTemplate?.glow || accentColor })
     );
-    core.position.set(0, 0.02, 0.96);
-    group.add(guard, blade, core);
+    core.position.set(0, 0.02, 1.32);
+    group.add(shaft, headTop, headBot, core);
+  } else if (style === 'claymore') {
+    // Massive two-handed greatsword
+    const pommel = makeBox(0.18, 0.18, 0.18, handleMat);
+    pommel.position.set(0, 0, -0.18);
+    const gripLong = makeBox(0.12, 0.12, 0.52, handleMat);
+    gripLong.position.set(0, 0, 0.12);
+    const guard = makeBox(0.62, 0.18, 0.16, handleMat);
+    guard.position.set(0, 0.02, 0.4);
+    const blade = makeBox(0.15, 0.34, 1.68, bladeMat);
+    blade.position.set(0, 0.02, 1.28);
+    const core = new THREE.Mesh(
+      new THREE.BoxGeometry(0.17, 0.1, 1.32),
+      new THREE.MeshBasicMaterial({ color: weaponTemplate?.glow || 0xffe48a })
+    );
+    core.position.set(0, 0.02, 1.22);
+    group.add(pommel, gripLong, guard, blade, core);
   } else {
+    // One-hand Sword / Katana
     const guard = makeBox(0.36, 0.12, 0.11, handleMat);
     guard.position.set(0, 0.02, 0.26);
-    const len = style === 'katana' ? 1.24 : 1.0;
+    const len = style === 'katana' ? 1.24 : 1.02;
     const blade = makeBox(0.09, 0.18, len, bladeMat);
     blade.position.set(0, 0.02, style === 'katana' ? 0.9 : 0.78);
     group.add(guard, blade);
@@ -225,10 +259,7 @@ export function buildOffhandMesh(offhandTemplate) {
       })
     );
     orb.position.set(-0.08, -0.05, 0.24);
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.3, 0.035, 6, 16),
-      trimMat
-    );
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.035, 6, 16), trimMat);
     ring.position.copy(orb.position);
     ring.rotation.x = Math.PI / 3;
     group.add(orb, ring);
@@ -256,6 +287,8 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
   const palette = PLAYER_COLORS[colorIdx % PLAYER_COLORS.length];
   const root = new THREE.Group();
 
+  let currentWeaponStyle = getTemplate('weapon', gear.weaponTemplateId)?.style || 'sword';
+
   const armorTmpl = getTemplate('armor', gear.armorTemplateId);
   const helmetTmpl = getTemplate('helmet', gear.helmetTemplateId);
   const weaponTmpl = getTemplate('weapon', gear.weaponTemplateId);
@@ -270,7 +303,6 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
   const pantsMat = new THREE.MeshLambertMaterial({ color: 0x323745 });
   const bootMat = new THREE.MeshLambertMaterial({ color: 0x26201c });
 
-  // Ground indicator ring
   const shadowRing = new THREE.Mesh(
     new THREE.RingGeometry(0.46, 0.64, 24),
     new THREE.MeshBasicMaterial({
@@ -287,7 +319,6 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
   const body = new THREE.Group();
   root.add(body);
 
-  // Legs with armored boots
   const leftLegPivot = new THREE.Group();
   leftLegPivot.position.set(-0.16, 0.56, 0);
   const leftLeg = makeBox(0.24, 0.4, 0.26, pantsMat);
@@ -304,7 +335,6 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
   rightBoot.position.y = -0.47;
   rightLegPivot.add(rightLeg, rightBoot);
 
-  // Upper body pivot (allows smooth breathing & forward run lean!)
   const upperPivot = new THREE.Group();
   upperPivot.position.y = 0.56;
   body.add(leftLegPivot, rightLegPivot, upperPivot);
@@ -322,7 +352,6 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
   torso.position.y = 0.33;
   upperPivot.add(torso);
 
-  // Dynamic cape attached to upper back
   const capePivot = new THREE.Group();
   capePivot.position.set(0, 0.62, -0.19);
   const capeMat = new THREE.MeshLambertMaterial({ color: armorTmpl.capeColor ?? palette.tunic });
@@ -331,7 +360,6 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
   capePivot.add(cape);
   upperPivot.add(capePivot);
 
-  // Head + Helmet anchor
   const headGroup = new THREE.Group();
   headGroup.position.y = 0.94;
   const headMats = [skinMat, skinMat, hairMat, skinMat, faceMat, hairMat];
@@ -342,7 +370,6 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
   headGroup.add(head, helmetAnchor);
   upperPivot.add(headGroup);
 
-  // Left arm + Shoulder pauldron + Offhand anchor
   const armMat = new THREE.MeshLambertMaterial({ color: armorTmpl.color ?? palette.tunic });
   const pauldronMat = new THREE.MeshStandardMaterial({
     color: armorTmpl.trim ?? 0x8f6239,
@@ -358,10 +385,10 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
   leftArm.position.y = -0.26;
   const offhandAnchor = new THREE.Group();
   offhandAnchor.position.set(-0.04, -0.4, 0.04);
-  offhandAnchor.add(buildOffhandMesh(offhandTmpl));
-  leftArmPivot.add(leftPauldron, leftArm, offhandAnchor);
+  const leftGauntletAnchor = new THREE.Group();
+  leftGauntletAnchor.position.set(0, -0.46, 0.14);
+  leftArmPivot.add(leftPauldron, leftArm, offhandAnchor, leftGauntletAnchor);
 
-  // Right arm + Shoulder pauldron + Weapon / Bow anchor
   const rightArmPivot = new THREE.Group();
   rightArmPivot.position.set(0.42, 0.58, 0);
   const rightPauldron = makeBox(0.28, 0.2, 0.3, pauldronMat);
@@ -370,48 +397,55 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
   rightArm.position.y = -0.26;
   const weaponAnchor = new THREE.Group();
   weaponAnchor.position.set(0, -0.46, 0.14);
-  weaponAnchor.add(buildWeaponMesh(weaponTmpl, gear.weaponRarity));
   const bowAnchor = new THREE.Group();
   bowAnchor.position.set(0, -0.42, 0.18);
-  bowAnchor.add(buildBowMesh(bowTmpl));
   bowAnchor.visible = false;
   rightArmPivot.add(rightPauldron, rightArm, weaponAnchor, bowAnchor);
 
   upperPivot.add(leftArmPivot, rightArmPivot);
 
+  const applyGearVisuals = (g) => {
+    const aT = getTemplate('armor', g.armorTemplateId);
+    const hT = getTemplate('helmet', g.helmetTemplateId);
+    const wT = getTemplate('weapon', g.weaponTemplateId);
+    const bT = getTemplate('bow', g.bowTemplateId);
+    const oT = getTemplate('offhand', g.offhandTemplateId);
+    currentWeaponStyle = wT.style || 'sword';
+
+    torso.material = makeTorsoMats(aT);
+    armMat.color.setHex(aT.color ?? palette.tunic);
+    pauldronMat.color.setHex(aT.trim ?? 0x8f6239);
+    capeMat.color.setHex(aT.capeColor ?? palette.tunic);
+
+    helmetAnchor.clear();
+    helmetAnchor.add(buildHelmetMesh(hT));
+
+    weaponAnchor.clear();
+    weaponAnchor.add(buildWeaponMesh(wT, g.weaponRarity));
+
+    bowAnchor.clear();
+    bowAnchor.add(buildBowMesh(bT));
+
+    // When equipping gauntlets, put the paired gauntlet on the left hand too!
+    leftGauntletAnchor.clear();
+    offhandAnchor.clear();
+    if (currentWeaponStyle === 'gauntlets') {
+      leftGauntletAnchor.add(buildWeaponMesh(wT, g.weaponRarity));
+    } else {
+      offhandAnchor.add(buildOffhandMesh(oT));
+    }
+  };
+
+  applyGearVisuals(gear);
+
   return {
     root,
     body,
     upperPivot,
-    setGear(newGear) {
-      const aT = getTemplate('armor', newGear.armorTemplateId);
-      const hT = getTemplate('helmet', newGear.helmetTemplateId);
-      const wT = getTemplate('weapon', newGear.weaponTemplateId);
-      const bT = getTemplate('bow', newGear.bowTemplateId);
-      const oT = getTemplate('offhand', newGear.offhandTemplateId);
-
-      torso.material = makeTorsoMats(aT);
-      armMat.color.setHex(aT.color ?? palette.tunic);
-      pauldronMat.color.setHex(aT.trim ?? 0x8f6239);
-      capeMat.color.setHex(aT.capeColor ?? palette.tunic);
-
-      helmetAnchor.clear();
-      helmetAnchor.add(buildHelmetMesh(hT));
-
-      weaponAnchor.clear();
-      weaponAnchor.add(buildWeaponMesh(wT, newGear.weaponRarity));
-
-      bowAnchor.clear();
-      bowAnchor.add(buildBowMesh(bT));
-
-      offhandAnchor.clear();
-      offhandAnchor.add(buildOffhandMesh(oT));
-    },
+    setGear: applyGearVisuals,
     animate(time, speed, swingProg, combo, rollProg, bowProg = 0, cloaked = false) {
-      // Cloak transparency visual
       shadowRing.material.opacity = cloaked ? 0.22 : 0.62;
 
-      // Floating orb spin if equipped
       const offChild = offhandAnchor.children[0];
       if (offChild?.userData?.spinOrb) {
         offChild.userData.spinOrb.rotation.y = time * 3.2;
@@ -433,7 +467,6 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
       const bob = Math.abs(Math.sin(time * 13)) * 0.09 * walk;
       body.position.y = bob + breath;
 
-      // Forward run lean & natural cape flutter
       upperPivot.rotation.x = walk * 0.16;
       capePivot.rotation.x = 0.12 + walk * 0.62 + Math.sin(time * 9) * (0.04 + walk * 0.12);
 
@@ -441,7 +474,6 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
       leftLegPivot.rotation.x = stride;
       rightLegPivot.rotation.x = -stride;
 
-      // Show bow briefly while shooting
       const usingBow = bowProg > 0;
       weaponAnchor.visible = !usingBow;
       bowAnchor.visible = usingBow;
@@ -450,24 +482,47 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
         upperPivot.rotation.y = -0.35;
         rightArmPivot.rotation.x = -1.45;
         rightArmPivot.rotation.y = 0.25;
+        rightArmPivot.rotation.z = 0;
         leftArmPivot.rotation.x = -1.25;
       } else if (swingProg > 0) {
         const s = Math.sin(swingProg * Math.PI);
-        if (combo === 2) {
-          // 3rd hit heavy spin cleave!
+        if (currentWeaponStyle === 'gauntlets') {
+          // Rapid left-right boxing punches!
+          if (combo === 2) {
+            upperPivot.rotation.y = 0;
+            rightArmPivot.rotation.x = -1.75 * s;
+            leftArmPivot.rotation.x = -1.75 * s;
+          } else if (combo === 1) {
+            upperPivot.rotation.y = -0.5 * s;
+            leftArmPivot.rotation.x = -1.9 * s;
+            rightArmPivot.rotation.x = -0.4;
+          } else {
+            upperPivot.rotation.y = 0.5 * s;
+            rightArmPivot.rotation.x = -1.9 * s;
+            leftArmPivot.rotation.x = -0.4;
+          }
+          rightArmPivot.rotation.y = 0;
+          rightArmPivot.rotation.z = 0;
+        } else if (currentWeaponStyle === 'whip') {
+          // Overhead crack forward lash!
+          upperPivot.rotation.y = -0.3 + s * 0.65;
+          rightArmPivot.rotation.x = -2.3 + s * 2.55;
+          rightArmPivot.rotation.y = -0.2 + s * 0.4;
+          rightArmPivot.rotation.z = 0;
+          leftArmPivot.rotation.x = -0.35;
+        } else if (combo === 2) {
+          // 3rd hit heavy spin cleave
           upperPivot.rotation.y = swingProg * Math.PI * 2;
           rightArmPivot.rotation.x = -1.55;
           rightArmPivot.rotation.z = -0.75;
           leftArmPivot.rotation.x = -0.45;
         } else if (combo === 1) {
-          // 2nd hit reverse backhand sweep
           upperPivot.rotation.y = 0.45 - s * 1.1;
           rightArmPivot.rotation.x = -1.6 + s * 2.1;
           rightArmPivot.rotation.y = 0.7 - s * 1.4;
           rightArmPivot.rotation.z = 0;
           leftArmPivot.rotation.x = -0.5;
         } else {
-          // 1st hit crisp diagonal slash
           upperPivot.rotation.y = -0.45 + s * 1.1;
           rightArmPivot.rotation.x = -1.8 + s * 2.4;
           rightArmPivot.rotation.y = -0.6 + s * 1.3;
@@ -519,34 +574,33 @@ export function buildEnemyMesh(typeId) {
 
   if (cfg.boss) {
     const coreMat = new THREE.MeshBasicMaterial({ color: cfg.glowColor || 0xff3b1f });
-    const core = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.56), coreMat);
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.58), coreMat);
     core.position.set(0, 0.92, 0);
-    // Boss stone shoulder plates
-    const spL = makeBox(0.34, 0.26, 0.4, pantsMat);
-    spL.position.set(-0.56, 1.25, 0);
-    const spR = makeBox(0.34, 0.26, 0.4, pantsMat);
-    spR.position.set(0.56, 1.25, 0);
+    const spL = makeBox(0.36, 0.28, 0.42, pantsMat);
+    spL.position.set(-0.58, 1.25, 0);
+    const spR = makeBox(0.36, 0.28, 0.42, pantsMat);
+    spR.position.set(0.58, 1.25, 0);
     body.add(core, spL, spR);
   }
 
   let leftArm = null;
   let rightArm = null;
   if (!cfg.exploder) {
-    leftArm = makeBox(cfg.boss ? 0.28 : 0.2, 0.64, cfg.boss ? 0.28 : 0.2, skinMat);
-    leftArm.position.set(cfg.boss ? -0.58 : -0.4, 1.0, 0.22);
+    leftArm = makeBox(cfg.boss ? 0.3 : 0.2, 0.64, cfg.boss ? 0.3 : 0.2, skinMat);
+    leftArm.position.set(cfg.boss ? -0.6 : -0.4, 1.0, 0.22);
     leftArm.rotation.x = typeId === 'zombie' ? -1.35 : -0.55;
 
-    rightArm = makeBox(cfg.boss ? 0.28 : 0.2, 0.64, cfg.boss ? 0.28 : 0.2, skinMat);
-    rightArm.position.set(cfg.boss ? 0.58 : 0.4, 1.0, 0.22);
+    rightArm = makeBox(cfg.boss ? 0.3 : 0.2, 0.64, cfg.boss ? 0.3 : 0.2, skinMat);
+    rightArm.position.set(cfg.boss ? 0.6 : 0.4, 1.0, 0.22);
     rightArm.rotation.x = typeId === 'zombie' ? -1.35 : -0.55;
     body.add(leftArm, rightArm);
   }
 
   const hpBg = new THREE.Mesh(
-    new THREE.PlaneGeometry(cfg.boss ? 2.5 : 1.05, cfg.boss ? 0.22 : 0.14),
+    new THREE.PlaneGeometry(cfg.boss ? 2.6 : 1.05, cfg.boss ? 0.22 : 0.14),
     new THREE.MeshBasicMaterial({ color: 0x1a1513, side: THREE.DoubleSide })
   );
-  hpBg.position.y = cfg.scale * 2.08;
+  hpBg.position.y = cfg.scale * 2.1;
   hpBg.rotation.x = -Math.PI / 4;
   hpBg.rotation.y = Math.PI / 4;
 
@@ -555,7 +609,7 @@ export function buildEnemyMesh(typeId) {
     side: THREE.DoubleSide,
   });
   const hpFill = new THREE.Mesh(
-    new THREE.PlaneGeometry(cfg.boss ? 2.4 : 0.98, cfg.boss ? 0.14 : 0.08),
+    new THREE.PlaneGeometry(cfg.boss ? 2.5 : 0.98, cfg.boss ? 0.14 : 0.08),
     hpFillMat
   );
   hpFill.position.z = 0.01;
@@ -568,10 +622,10 @@ export function buildEnemyMesh(typeId) {
     setHpRatio(ratio) {
       const clamped = Math.max(0.001, Math.min(1, ratio));
       hpFill.scale.x = clamped;
-      hpFill.position.x = -(1 - clamped) * (cfg.boss ? 1.2 : 0.49);
+      hpFill.position.x = -(1 - clamped) * (cfg.boss ? 1.25 : 0.49);
       hpBg.visible = ratio < 0.999 || Boolean(cfg.boss);
     },
-    setFlash(active, fuseRatio = 0, frozen = false) {
+    setFlash(active, fuseRatio = 0, frozen = false, enraged = false) {
       allMats.forEach((m) => {
         if (active) {
           m.emissive?.setHex(0xffffff);
@@ -583,6 +637,9 @@ export function buildEnemyMesh(typeId) {
           const pulse = Math.sin(fuseRatio * 34) > 0 ? 0.9 : 0.15;
           m.emissive?.setHex(0xffeedd);
           m.emissiveIntensity = pulse;
+        } else if (enraged) {
+          m.emissive?.setHex(0xff2a14);
+          m.emissiveIntensity = 0.32;
         } else {
           m.emissive?.setHex(0x000000);
           m.emissiveIntensity = 0;
@@ -690,8 +747,20 @@ export function buildLootDropMesh(drop) {
   return { root: group, spinTarget: crate };
 }
 
-export function buildProjectileMesh(color = 0xfff0b8, isEnemy = false) {
+export function buildProjectileMesh(color = 0xfff0b8, isEnemy = false, isFireball = false) {
   const group = new THREE.Group();
+  if (isFireball) {
+    const orb = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.42, 0.42),
+      new THREE.MeshBasicMaterial({ color: 0xff451f })
+    );
+    const inner = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.24, 0.24),
+      new THREE.MeshBasicMaterial({ color: 0xffe26b })
+    );
+    group.add(orb, inner);
+    return group;
+  }
   const shaft = new THREE.Mesh(
     new THREE.BoxGeometry(0.09, 0.09, isEnemy ? 0.72 : 0.92),
     new THREE.MeshBasicMaterial({ color })
@@ -714,8 +783,28 @@ export function buildProjectileMesh(color = 0xfff0b8, isEnemy = false) {
   return group;
 }
 
-export function buildSlashArcMesh(color = 0xfff3c4, radius = 2.4, fullCircle = false) {
-  const arcLen = fullCircle ? Math.PI * 2 : Math.PI * 0.95;
+export function buildSlashArcMesh(color = 0xfff3c4, radius = 2.4, fullCircle = false, style = 'sword') {
+  if (style === 'whip') {
+    // Long crackling linear whip beam extending out in front
+    const group = new THREE.Group();
+    const beam = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.42, radius),
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    beam.rotation.x = -Math.PI / 2;
+    beam.position.set(0, 0.85, radius * 0.5);
+    group.add(beam);
+    group.userData.isWhip = true;
+    group.userData.fadeMat = beam.material;
+    return group;
+  }
+  const arcLen = fullCircle ? Math.PI * 2 : style === 'gauntlets' ? Math.PI * 0.55 : Math.PI * 0.95;
   const startAng = fullCircle ? 0 : -arcLen / 2;
   const geo = new THREE.RingGeometry(radius * 0.42, radius, 20, 1, startAng, arcLen);
   const mat = new THREE.MeshBasicMaterial({
@@ -729,6 +818,39 @@ export function buildSlashArcMesh(color = 0xfff3c4, radius = 2.4, fullCircle = f
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.y = 0.88;
   return mesh;
+}
+
+export function buildTelegraphRingMesh(radius = 5.0) {
+  const group = new THREE.Group();
+  const outer = new THREE.Mesh(
+    new THREE.RingGeometry(radius - 0.22, radius, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0xff3b1f,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  outer.rotation.x = -Math.PI / 2;
+  outer.position.y = 0.08;
+
+  const fill = new THREE.Mesh(
+    new THREE.CircleGeometry(radius, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0xff3b1f,
+      transparent: true,
+      opacity: 0.26,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  fill.rotation.x = -Math.PI / 2;
+  fill.position.y = 0.07;
+  fill.scale.setScalar(0.1);
+  group.add(outer, fill);
+  group.userData.fill = fill;
+  return group;
 }
 
 export function buildAfterimageMesh(colorHex = 0x7de8ff) {

@@ -133,13 +133,13 @@ export function generateDungeonData(seed, floor = 1) {
   ];
 
   const enemySpawns = [];
-  const spawnCountScale = Math.min(5, Math.floor((floor - 1) * 0.7));
+  const spawnCountScale = Math.min(8, Math.floor((floor - 1) * 1.2));
 
   const addRoomMobs = (room, count, pool) => {
     for (let i = 0; i < count; i++) {
       let ex = room.cx;
       let ez = room.cy;
-      for (let tries = 0; tries < 10; tries++) {
+      for (let tries = 0; tries < 12; tries++) {
         const gx = Math.floor(room.x + 1 + rand() * (room.w - 2));
         const gy = Math.floor(room.y + 1 + rand() * (room.h - 2));
         if (grid[gy]?.[gx] === 1) {
@@ -153,9 +153,9 @@ export function generateDungeonData(seed, floor = 1) {
     }
   };
 
-  addRoomMobs(rooms[1], 4 + spawnCountScale, ['zombie', 'zombie', 'skeleton']);
-  addRoomMobs(rooms[2], 5 + spawnCountScale, ['zombie', 'skeleton', 'boomer']);
-  addRoomMobs(rooms[3], 3 + Math.floor(spawnCountScale / 2), ['skeleton', 'boomer', 'zombie']);
+  addRoomMobs(rooms[1], 8 + spawnCountScale, ['zombie', 'zombie', 'skeleton', 'boomer']);
+  addRoomMobs(rooms[2], 10 + spawnCountScale, ['zombie', 'skeleton', 'boomer', 'skeleton']);
+  addRoomMobs(rooms[3], 6 + Math.floor(spawnCountScale * 0.7), ['skeleton', 'boomer', 'zombie']);
 
   const bossRoom = rooms[4];
   enemySpawns.push({
@@ -164,7 +164,7 @@ export function generateDungeonData(seed, floor = 1) {
     z: bossRoom.cy * TILE_SIZE,
     roomId: bossRoom.id,
   });
-  addRoomMobs(bossRoom, 2 + Math.min(2, Math.floor(floor / 2)), ['skeleton', 'zombie']);
+  addRoomMobs(bossRoom, 5 + Math.min(4, floor), ['skeleton', 'zombie', 'boomer']);
 
   const portalPos = {
     x: bossRoom.cx * TILE_SIZE,

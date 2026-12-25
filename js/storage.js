@@ -440,6 +440,8 @@ export function computePlayerStats(save, clampForCoop = false) {
     swiftfootBonus: getEnchantValue(armor, 'swiftfoot'),
     thornsRatio: getEnchantValue(armor, 'thorns'),
     weaponTemplateId: wTmpl.templateId,
+    weaponStyle: wTmpl.style || 'sword',
+    weaponCategory: wTmpl.category || 'sword',
     weaponRarity: weapon?.rarity || 'common',
     bowTemplateId: bTmpl.templateId,
     helmetTemplateId: hTmpl.templateId,
@@ -527,6 +529,22 @@ export function buyMysteryBox(save, floor = 1) {
   const r = Math.random();
   const forced = r < 0.34 ? 'unique' : 'rare';
   const item = generateItem(slot, Math.max(floor, save.highestFloor), forced);
+  save.inventory.push(item);
+  if (save.inventory.length > 72) {
+    const dropIdx = save.inventory.findIndex((i) => save.equipped[i.slot] !== i.id);
+    if (dropIdx >= 0) save.inventory.splice(dropIdx, 1);
+  }
+  writeLocalSave(save);
+  return { ok: true, item, price };
+}
+
+export function buyWeaponBox(save, floor = 1) {
+  const price = Math.round(30 + floor * 8);
+  if (save.emeralds < price) return { ok: false, reason: `需要 ${price} 綠寶石` };
+  save.emeralds -= price;
+  const r = Math.random();
+  const forced = r < 0.38 ? 'unique' : r < 0.8 ? 'rare' : 'common';
+  const item = generateItem('weapon', Math.max(floor, save.highestFloor), forced);
   save.inventory.push(item);
   if (save.inventory.length > 72) {
     const dropIdx = save.inventory.findIndex((i) => save.equipped[i.slot] !== i.id);

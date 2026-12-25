@@ -1010,7 +1010,116 @@ dialog::backdrop {
   .story-line { font-size: 0.82rem; }
 }
 
+/* Portrait phone layout (e.g. S24 Ultra vertical 412x915): keep controls strictly separated left vs right */
 @media (max-width: 640px) {
   .floor-banner { display: none; }
   .btn-lbl { display: none; }
+
+  .hero-card {
+    width: min(198px, 49vw);
+    padding: 0.36rem 0.48rem;
+  }
+
+  .hud-actions {
+    max-width: 47vw;
+    gap: 0.26rem;
+  }
+
+  .stone-btn {
+    min-inline-size: 40px;
+    min-block-size: 40px;
+    padding: 0.26rem 0.42rem;
+  }
+
+  /* Push minimap safely below two-row top action buttons */
+  #minimap-panel {
+    top: max(6.4rem, calc(5.9rem + env(safe-area-inset-top, 0px)));
+  }
+
+  #minimap-canvas {
+    width: 82px;
+    height: 82px;
+  }
+
+  /* Keep joystick strictly inside left 44% of screen */
+  #joystick-zone {
+    width: 44vw;
+    height: 36dvh;
+  }
+
+  #joystick-base {
+    left: max(74px, calc(64px + env(safe-area-inset-left, 0px)));
+    bottom: max(74px, calc(58px + env(safe-area-inset-bottom, 0px)));
+    width: 100px;
+    height: 100px;
+    margin-left: -50px;
+    margin-top: -50px;
+  }
+
+  #joystick-knob {
+    width: 42px;
+    height: 42px;
+  }
+
+  /* Stack right-side skills/items into compact 3-column grid so total width stays < 48% */
+  #action-cluster {
+    right: max(0.55rem, env(safe-area-inset-right, 0px));
+    bottom: max(0.65rem, env(safe-area-inset-bottom, 0px));
+    gap: 0.4rem;
+  }
+
+  .skill-arc {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    justify-items: center;
+    align-items: center;
+    gap: 0.36rem;
+  }
+
+  .combat-cluster {
+    gap: 0.36rem;
+  }
+
+  .skill-btn,
+  .potion-btn,
+  .item-btn {
+    width: 46px;
+    height: 46px;
+  }
+
+  .mini-btn {
+    width: 38px;
+    height: 38px;
+    min-block-size: 38px;
+  }
+
+  .roll-btn {
+    width: 50px;
+    height: 50px;
+  }
+
+  .bow-btn {
+    width: 56px;
+    height: 56px;
+  }
+
+  .attack-btn {
+    width: 70px;
+    height: 70px;
+  }
+
+  .story-box {
+    bottom: max(13.8rem, calc(13.2rem + env(safe-area-inset-bottom, 0px)));
+  }
+
+  .boss-bar {
+    top: max(7.4rem, calc(6.9rem + env(safe-area-inset-top, 0px)));
+    left: max(0.6rem, env(safe-area-inset-left, 0px));
+    transform: none;
+    width: calc(100vw - 6.6rem);
+  }
+
+  #toast-stack {
+    top: max(10.6rem, calc(10.1rem + env(safe-area-inset-top, 0px)));
+  }
 }

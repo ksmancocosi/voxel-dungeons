@@ -6,15 +6,18 @@ import {
   PLAYER_COLORS,
   RARITIES,
   SLOT_META,
+  WEAPON_CATEGORIES,
 } from './config.js';
 import {
   buyConsumable,
   buyMysteryBox,
+  buyWeaponBox,
   computePlayerStats,
   createStarterSave,
   exportSaveCode,
   forgeUpgradeItem,
   getEquippedItem,
+  getTemplate,
   importSaveCode,
   salvageItem,
   upgradeItemEnchant,
@@ -695,10 +698,24 @@ export class UIManager {
         `;
       });
 
+      const weaponBoxPrice = Math.round(30 + floor * 8);
       cards.push(`
         <article class="item-card">
           <div class="item-head">
-            <span class="item-name rarity-unique">🎁 巴爾克神秘鍛造箱</span>
+            <span class="item-name rarity-rare">⚔️ 武器專屬鍛造箱</span>
+            <span class="item-power">6 大類隨機武器</span>
+          </div>
+          <p class="item-meta">必定鍛造一把隨機武器（劍、拳套、斧頭、鞭子、雙手劍、雙手斧），高機率出稀有／獨特！</p>
+          <div class="item-actions">
+            <button class="primary-btn sm" type="button" id="btn-buy-weapon-box">🔨 鍛造武器 (${weaponBoxPrice}💎)</button>
+          </div>
+        </article>
+      `);
+
+      cards.push(`
+        <article class="item-card">
+          <div class="item-head">
+            <span class="item-name rarity-unique">🎁 巴爾克神秘全裝箱</span>
             <span class="item-power">必出稀有 / 獨特</span>
           </div>
           <p class="item-meta">由老鐵匠隨機打造一件當前層數對應的 6 格神裝（含頭盔、盾牌、飾品、武器）。</p>
@@ -731,6 +748,19 @@ export class UIManager {
             this.toast(res.reason, 'warn');
           }
         });
+      });
+
+      document.getElementById('btn-buy-weapon-box')?.addEventListener('click', () => {
+        const res = buyWeaponBox(save, floor);
+        if (res.ok) {
+          sfx.loot(res.item.rarity);
+          this.renderBag(save);
+          const rInfo = RARITIES[res.item.rarity];
+          const wCat = WEAPON_CATEGORIES[getTemplate('weapon', res.item.templateId)?.category]?.label || '武器';
+          this.toast(`鍛造出 [${rInfo.label}·${wCat}] ${res.item.name}（力量 ${res.item.power}）！`, 'good');
+        } else {
+          this.toast(res.reason, 'warn');
+        }
       });
 
       document.getElementById('btn-buy-box')?.addEventListener('click', () => {
@@ -808,6 +838,11 @@ export class UIManager {
         const isEq = save.equipped[item.slot] === item.id;
         const rarity = RARITIES[item.rarity] || RARITIES.common;
         const forgeCost = Math.round(18 + item.power * 1.35);
+        const wTmpl = item.slot === 'weapon' ? getTemplate('weapon', item.templateId) : null;
+        const catDef = wTmpl ? WEAPON_CATEGORIES[wTmpl.category] : null;
+        const catMeta = wTmpl && catDef
+          ? `<div class="item-meta">${catDef.icon} 類型：<strong>${catDef.label}</strong> · 攻速 ${wTmpl.attackSpeed.toFixed(2)} · 距離 ${wTmpl.range.toFixed(1)}</div>`
+          : '';
 
         const enchRows = (item.enchants || [])
           .map((e, idx) => {
@@ -834,6 +869,7 @@ export class UIManager {
               <span class="item-name rarity-${item.rarity}">${item.name}</span>
               <span class="item-power">${rarity.label} · 力量 ${item.power}</span>
             </div>
+            ${catMeta}
             <div class="ench-list">${enchRows}</div>
             <div class="item-actions">
               ${
