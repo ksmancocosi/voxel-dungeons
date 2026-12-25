@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARTIFACTS, CONSUMABLES, DIFFICULTIES, ENEMY_TYPES, EQUIP_SLOTS, RARITIES, getDifficultyConfig } from './config.js';
+import { ARTIFACTS, CONSUMABLES, DIFFICULTIES, ENEMY_TYPES, EQUIP_SLOTS, RARITIES, formatNum, getDifficultyConfig } from './config.js';
 import { sfx } from './audio.js';
 import {
   buildPublicProfile,
@@ -296,7 +296,7 @@ class VoxelDungeonsGame {
     if (reloadNow) {
       this._loadFloor(this.floor, Math.floor(10000 + Math.random() * 89999));
       if (this.started) {
-        this.ui.toast(`🔥 已切換難度：【${dCfg.label}】（怪血 ${dCfg.hpMult}× · 裝力 ${dCfg.lootPowerMult}×）`, 'warn');
+        this.ui.toast(`🔥 已切換難度：【${dCfg.label}】（怪血 ${formatNum(dCfg.hpMult)}× · 裝力 ${formatNum(dCfg.lootPowerMult)}×）`, 'warn');
       }
     }
   }
@@ -861,9 +861,9 @@ class VoxelDungeonsGame {
       offhandTemplateId: profile?.offhandTemplateId || 'oak_buckler',
       artifacts: Array.isArray(profile?.artifacts) ? profile.artifacts.slice(0, 3) : ['totem', 'shockwave', 'frost_nova'],
       stats: {
-        meleeDamage: Math.max(10, Math.min(35000, Number(st.meleeDamage) || 28)),
-        bowDamage: Math.max(8, Math.min(30000, Number(st.bowDamage) || 22)),
-        maxHp: Math.max(80, Math.min(120000, Number(st.maxHp) || 220)),
+        meleeDamage: Math.max(10, Math.min(1e12, Number(st.meleeDamage) || 28)),
+        bowDamage: Math.max(8, Math.min(1e12, Number(st.bowDamage) || 22)),
+        maxHp: Math.max(80, Math.min(1e12, Number(st.maxHp) || 220)),
         damageReduction: Math.max(0, Math.min(0.76, Number(st.damageReduction) || 0.1)),
         moveSpeed: Math.max(4, Math.min(10.5, Number(st.moveSpeed) || 6.35)),
         cdr: Math.max(0, Math.min(0.52, Number(st.cdr) || 0)),
@@ -1159,7 +1159,7 @@ class VoxelDungeonsGame {
           this.save.emeralds += emGain;
           this.runEmeralds += emGain;
           sfx.emerald();
-          this.ui.lootNotice(`♻️ 拆解 ${rw.item.name} +${emGain}💎`, 'common');
+          this.ui.lootNotice(`♻️ 拆解 ${rw.item.name} +${formatNum(emGain)}💎`, 'common');
         }
       } else {
         this.save.inventory.push(rw.item);
@@ -1169,9 +1169,9 @@ class VoxelDungeonsGame {
         }
         const rInfo = RARITIES[rw.item.rarity] || RARITIES.common;
         sfx.loot(rw.item.rarity);
-        this.ui.lootNotice(`+${rw.item.name} (${rInfo.label}·${rw.item.power})`, rw.item.rarity);
+        this.ui.lootNotice(`+${rw.item.name} (${rInfo.label}·${formatNum(rw.item.power)})`, rw.item.rarity);
         if (rw.item.rarity === 'mythic') {
-          this.ui.toast(`🔴 神話紅裝入手：${rw.item.name}（力量 ${rw.item.power}）！`, 'warn');
+          this.ui.toast(`🔴 稀世神話紅裝入手：${rw.item.name}（力量 ${formatNum(rw.item.power)}）！`, 'warn');
           const me = this.getLocalPlayer();
           if (me) this._spawnWorldFloat(me.x, 2.3, me.z, `🔴 ${rw.item.name}`, 'hurt');
         } else if (rw.item.rarity === 'unique') {
@@ -1613,7 +1613,8 @@ class VoxelDungeonsGame {
     }
 
     const cls = clsOverride || (isCrit ? 'crit' : '');
-    const label = cfg.armorReduction ? `🛡️${mitigated}${isCrit ? '!' : ''}` : isCrit ? `${mitigated}!` : `${mitigated}`;
+    const dmgTxt = formatNum(mitigated);
+    const label = cfg.armorReduction ? `🛡️${dmgTxt}${isCrit ? '!' : ''}` : isCrit ? `${dmgTxt}!` : `${dmgTxt}`;
     this._broadcastAndShowDmg(enemy.x, enemy.z, label, cls);
     this._spawnVoxelBurst(enemy.x, 1.05, enemy.z, isCrit ? 0xffd047 : cls === 'frost' ? 0x99f0ff : 0xe3dcd0, isCrit ? 7 : 4);
 
@@ -1651,10 +1652,10 @@ class VoxelDungeonsGame {
     if (killer && killer.stats.leech > 0 && !killer.dead) {
       const heal = Math.round(killer.maxHp * killer.stats.leech);
       killer.hp = Math.min(killer.maxHp, killer.hp + heal);
-      this._broadcastAndShowDmg(killer.x, killer.z, `+${heal}`, 'heal');
+      this._broadcastAndShowDmg(killer.x, killer.z, `+${formatNum(heal)}`, 'heal');
     }
 
-    const xpGain = Math.max(5, Math.round(cfg.xp * floorRewardMult * (diff.rewardMult || 1) * eliteBonus));
+    const xpGain = Math.max(5, Math.round(cfg.xp * floorRewardMult * Math.min(5000, diff.rewardMult || 1) * eliteBonus));
     this._grantLocalReward({ xp: xpGain, kill: true });
     this.net.broadcast({ type: 'reward', xp: xpGain, kill: true });
 
@@ -1662,24 +1663,27 @@ class VoxelDungeonsGame {
     const emAmount = Math.max(2, Math.round(rawEm * floorRewardMult * (diff.rewardMult || 1) * eliteBonus));
     this._spawnDrop({ kind: 'emerald', amount: emAmount, x: enemy.x, z: enemy.z });
 
-    if (Math.random() < (enemy.isBoss ? 1.0 : enemy.isElite ? 0.45 : 0.16)) {
+    if (Math.random() < (enemy.isBoss ? 1.0 : enemy.isElite ? 0.35 : 0.14)) {
       const consIds = Object.keys(CONSUMABLES);
       const cid = consIds[Math.floor(Math.random() * consIds.length)];
       this._spawnDrop({ kind: 'consumable', consumableId: cid, x: enemy.x - 0.65, z: enemy.z + 0.65 });
     }
 
-    const dropChance = enemy.isBoss ? 1.0 : enemy.isElite ? 0.85 : 0.26;
+    const dropChance = enemy.isBoss ? 1.0 : enemy.isElite ? 0.68 : 0.22;
     if (Math.random() < dropChance) {
       const slot = this._pickDropSlot();
       let forced = null;
+      const tierIdx = diff.tierIndex || 0;
       if (enemy.isBoss) {
-        const mythicChance = Math.min(0.72, (this.floor >= 3 ? 0.24 + (this.floor - 3) * 0.07 : 0.08) + (diff.mythicBonus || 0));
+        // Bosses: 5% on Normal F1 up to max 24% on Hell 10 F5!
+        const mythicChance = Math.min(0.24, 0.04 + Math.min(0.08, (this.floor - 1) * 0.015) + tierIdx * 0.009);
         const r = Math.random();
-        forced = r < mythicChance ? 'mythic' : r < mythicChance + 0.65 ? 'unique' : 'rare';
+        forced = r < mythicChance ? 'mythic' : r < mythicChance + 0.58 ? 'unique' : 'rare';
       } else if (enemy.isElite) {
-        const eliteMythic = Math.min(0.45, (this.floor >= 2 ? 0.04 + (this.floor - 2) * 0.03 : 0.02) + (diff.mythicBonus || 0) * 0.8);
+        // Elites: ~1.2% on Normal up to max 6.5% on Hell 10!
+        const eliteMythic = Math.min(0.065, 0.008 + Math.min(0.015, (this.floor - 1) * 0.003) + tierIdx * 0.0032);
         const r = Math.random();
-        forced = r < eliteMythic ? 'mythic' : r < eliteMythic + 0.46 ? 'unique' : 'rare';
+        forced = r < eliteMythic ? 'mythic' : r < eliteMythic + 0.32 ? 'unique' : 'rare';
       }
       const item = generateItem(slot, this.floor, forced, this.difficulty);
       this._spawnDrop({
@@ -1689,18 +1693,18 @@ class VoxelDungeonsGame {
         z: enemy.z + (Math.random() - 0.5) * 1.1,
       });
       if (item.rarity === 'mythic') {
-        this.ui.toast(`🔴 地上爆出【${diff.shortLabel}】神話紅裝光柱！！快去撿取！`, 'warn');
+        this.ui.toast(`🔴 稀世神話紅裝現世：【${diff.shortLabel}】光柱升起！！`, 'warn');
         sfx.loot('mythic');
       }
 
       if (enemy.isBoss) {
-        const wMythicChance = Math.min(0.65, (this.floor >= 3 ? 0.22 : 0.07) + (diff.mythicBonus || 0));
+        const wMythicChance = Math.min(0.18, 0.03 + Math.min(0.05, (this.floor - 1) * 0.01) + tierIdx * 0.007);
         const wr = Math.random();
-        const wForced = wr < wMythicChance ? 'mythic' : wr < wMythicChance + 0.58 ? 'unique' : 'rare';
+        const wForced = wr < wMythicChance ? 'mythic' : wr < wMythicChance + 0.5 ? 'unique' : 'rare';
         const bonusItem = generateItem('weapon', this.floor, wForced, this.difficulty);
         this._spawnDrop({ kind: 'item', item: bonusItem, x: enemy.x + 1.0, z: enemy.z - 0.8 });
         if (bonusItem.rarity === 'mythic') {
-          this.ui.toast(`🔴 Boss 掉出【${diff.shortLabel}】神話級紅裝武器！！`, 'warn');
+          this.ui.toast(`🔴 Boss 掉出稀世【${diff.shortLabel}】神話紅裝武器！！`, 'warn');
           sfx.loot('mythic');
         }
       }
@@ -1862,7 +1866,7 @@ class VoxelDungeonsGame {
     player.hp = Math.max(0, player.hp - finalDmg);
     player.invulnTimer = 0.38;
 
-    this._broadcastAndShowDmg(player.x, player.z, `-${finalDmg}`, 'hurt');
+    this._broadcastAndShowDmg(player.x, player.z, `-${formatNum(finalDmg)}`, 'hurt');
     if (player.isLocal) {
       sfx.hurt();
       this.screenShake = Math.max(this.screenShake, 0.24);
@@ -2186,19 +2190,19 @@ class VoxelDungeonsGame {
           this._spawnDrop({ kind: 'emerald', amount: emBase, x: ch.x - 0.65, z: ch.z + 0.75 });
 
           const pickSlot = () => (Math.random() < 0.55 ? 'weapon' : EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)]);
-          const mBonus = activeDiff.mythicBonus || 0;
+          const tIdx = activeDiff.tierIndex || 0;
           const primaryForced = isVaultMythic
-            ? Math.random() < Math.min(0.85, 0.48 + mBonus)
+            ? Math.random() < Math.min(0.28, 0.12 + tIdx * 0.012)
               ? 'mythic'
               : 'unique'
             : isVault
-              ? Math.random() < Math.min(0.7, 0.26 + mBonus)
+              ? Math.random() < Math.min(0.15, 0.05 + tIdx * 0.007)
                 ? 'mythic'
                 : 'unique'
               : ch.tier === 'rare'
-                ? Math.random() < Math.min(0.45, 0.1 + mBonus * 0.7)
+                ? Math.random() < Math.min(0.05, 0.012 + tIdx * 0.003)
                   ? 'mythic'
-                  : Math.random() < 0.48
+                  : Math.random() < 0.4
                     ? 'unique'
                     : 'rare'
                 : null;
@@ -2210,7 +2214,7 @@ class VoxelDungeonsGame {
             const bonusItem = generateItem(
               pickSlot(),
               this.floor,
-              Math.random() < Math.min(0.75, 0.3 + mBonus) ? 'mythic' : 'unique',
+              Math.random() < Math.min(0.18, 0.07 + tIdx * 0.008) ? 'mythic' : 'unique',
               this.difficulty
             );
             this._spawnDrop({ kind: 'item', item: bonusItem, x: ch.x, z: ch.z + 1.3 });
@@ -2230,7 +2234,7 @@ class VoxelDungeonsGame {
 
           if (isVaultMythic) {
             this.ui.toast(
-              gotMythic ? `🔴 黃金祕境主寶箱噴出【${activeDiff.shortLabel}】神話紅裝光柱！！快撿！` : '👑 開啟黃金祕境主寶箱！大量傳說神裝噴出！',
+              gotMythic ? `🔴 黃金祕境主寶箱噴出【${activeDiff.shortLabel}】稀世紅裝！！快撿！` : '👑 開啟黃金祕境主寶箱！大量傳說神裝噴出！',
               gotMythic ? 'warn' : 'good'
             );
           } else if (isVault) {
@@ -2273,7 +2277,7 @@ class VoxelDungeonsGame {
           if (drop.kind === 'emerald') {
             this._grantLocalReward({ emeralds: drop.amount });
             this.net.broadcast({ type: 'reward', emeralds: drop.amount });
-            this._broadcastAndShowDmg(p.x, p.z, `+${drop.amount}💎`, 'loot');
+            this._broadcastAndShowDmg(p.x, p.z, `+${formatNum(drop.amount)}💎`, 'loot');
           } else if (drop.kind === 'consumable') {
             this._grantLocalReward({ consumableId: drop.consumableId });
             this.net.broadcast({ type: 'reward', consumableId: drop.consumableId });

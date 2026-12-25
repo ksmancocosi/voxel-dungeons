@@ -31,10 +31,30 @@ export const RARITIES = {
   common: { id: 'common', label: '普通', color: '#dfd9cd', hex: 0xdfd9cd, powerMult: 1.0, sellMult: 1.0 },
   rare: { id: 'rare', label: '稀有', color: '#47b8ff', hex: 0x47b8ff, powerMult: 1.24, sellMult: 1.85 },
   unique: { id: 'unique', label: '獨特', color: '#f5a623', hex: 0xf5a623, powerMult: 1.52, sellMult: 3.4 },
-  mythic: { id: 'mythic', label: '神話', color: '#ff3b4e', hex: 0xff3b4e, powerMult: 1.92, sellMult: 5.5 },
+  mythic: { id: 'mythic', label: '神話', color: '#ff3b4e', hex: 0xff3b4e, powerMult: 1.98, sellMult: 5.5 },
 };
 
-// 14 Game Difficulty Tiers: 簡單 / 普通 / 困難 / 地獄 / 地獄 1 ～ 地獄 10
+// Compact Chinese number formatter so huge Hell 1-10 values stay crisp on mobile HUD
+export function formatNum(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '0';
+  const abs = Math.abs(n);
+  const sign = n < 0 ? '-' : '';
+  const fmt = (v, unit) => {
+    const s = v >= 100 ? Math.round(v).toString() : v >= 10 ? v.toFixed(1).replace(/\.0$/, '') : v.toFixed(2).replace(/\.?0+$/, '');
+    return `${sign}${s}${unit}`;
+  };
+  if (abs >= 1e16) return fmt(abs / 1e16, '京');
+  if (abs >= 1e12) return fmt(abs / 1e12, '兆');
+  if (abs >= 1e8) return fmt(abs / 1e8, '億');
+  if (abs >= 1e4) return fmt(abs / 1e4, '萬');
+  if (abs < 100 && Math.abs(abs - Math.round(abs)) > 0.005) {
+    return `${sign}${abs.toFixed(2).replace(/\.?0+$/, '')}`;
+  }
+  return `${sign}${Math.round(abs)}`;
+}
+
+// 14 Game Difficulty Tiers: 簡單 / 普通 / 困難 / 地獄 / 地獄 1 ～ 地獄 10 (True 10x per Hell tier!)
 const HELL_COLORS = [
   '#ff5a36', '#ff4733', '#ff3344', '#f2295b', '#e62272',
   '#d91f8c', '#c924a8', '#b52ec7', '#9c3be0', '#ff2442',
@@ -47,18 +67,18 @@ export const DIFFICULTY_LIST = [
     shortLabel: '簡單',
     tierIndex: 0,
     color: '#5cd67a',
-    hpMult: 0.65,
-    dmgMult: 0.65,
-    speedMult: 0.94,
+    hpMult: 0.85,
+    dmgMult: 0.8,
+    speedMult: 0.96,
     armorBonus: 0,
-    eliteChance: 0.05,
+    eliteChance: 0.06,
     lootPowerMult: 0.85,
     rarityMult: 0.72,
     mythicBonus: 0,
     rewardMult: 0.8,
     gearMastery: 0,
     preEnchantTier: 0,
-    desc: '怪物較溫和，適合熟悉地圖與體驗劇情',
+    desc: '暖身與體驗劇情模式，怪物威脅較低',
   },
   {
     id: 'normal',
@@ -66,18 +86,18 @@ export const DIFFICULTY_LIST = [
     shortLabel: '普通',
     tierIndex: 1,
     color: '#58c4ff',
-    hpMult: 1.0,
-    dmgMult: 1.0,
-    speedMult: 1.0,
-    armorBonus: 0.04,
-    eliteChance: 0.14,
+    hpMult: 1.5,
+    dmgMult: 1.4,
+    speedMult: 1.02,
+    armorBonus: 0.06,
+    eliteChance: 0.16,
     lootPowerMult: 1.0,
     rarityMult: 1.0,
-    mythicBonus: 0.01,
+    mythicBonus: 0,
     rewardMult: 1.0,
     gearMastery: 0.02,
     preEnchantTier: 0,
-    desc: '標準硬派地牢，怪物具威脅且隨樓層大幅增強',
+    desc: '標準硬派地牢，怪物具威脅且樓層越深越硬',
   },
   {
     id: 'hard',
@@ -85,18 +105,18 @@ export const DIFFICULTY_LIST = [
     shortLabel: '困難',
     tierIndex: 2,
     color: '#ffb84d',
-    hpMult: 2.1,
-    dmgMult: 1.55,
-    speedMult: 1.06,
-    armorBonus: 0.09,
-    eliteChance: 0.24,
-    lootPowerMult: 1.4,
-    rarityMult: 1.38,
-    mythicBonus: 0.04,
-    rewardMult: 1.5,
-    gearMastery: 0.06,
+    hpMult: 5.0,
+    dmgMult: 3.0,
+    speedMult: 1.08,
+    armorBonus: 0.12,
+    eliteChance: 0.26,
+    lootPowerMult: 2.2,
+    rarityMult: 1.28,
+    mythicBonus: 0.002,
+    rewardMult: 2.5,
+    gearMastery: 0.07,
     preEnchantTier: 0,
-    desc: '敵人大幅強化、精英頻出，掉落更高力量與稀有神裝',
+    desc: '血量 5 倍、攻擊 3 倍！需搭配走位與強化裝備推進',
   },
   {
     id: 'hell',
@@ -104,39 +124,40 @@ export const DIFFICULTY_LIST = [
     shortLabel: '地獄',
     tierIndex: 3,
     color: '#ff6238',
-    hpMult: 3.8,
-    dmgMult: 2.3,
-    speedMult: 1.12,
-    armorBonus: 0.13,
-    eliteChance: 0.34,
-    lootPowerMult: 1.85,
-    rarityMult: 1.75,
-    mythicBonus: 0.08,
-    rewardMult: 2.2,
-    gearMastery: 0.12,
+    hpMult: 25,
+    dmgMult: 10,
+    speedMult: 1.14,
+    armorBonus: 0.18,
+    eliteChance: 0.36,
+    lootPowerMult: 6.5,
+    rarityMult: 1.55,
+    mythicBonus: 0.004,
+    rewardMult: 8,
+    gearMastery: 0.15,
     preEnchantTier: 1,
-    desc: '地獄初啟！怪物血厚痛擊，掉落地獄強化裝備與預醒附魔',
+    desc: '地獄初啟！裝備不夠直接秒殺，掉落地獄級強化裝備',
   },
   ...Array.from({ length: 10 }, (_, idx) => {
     const k = idx + 1;
+    // Every Hell tier multiplies monster HP by 10x, DMG by 8.5x, Gear Power by 8.2x -> impossible to skip tiers with weak gear!
     return {
       id: `hell${k}`,
       label: `地獄 ${k}`,
       shortLabel: `地獄${k}`,
       tierIndex: 3 + k,
       color: HELL_COLORS[idx],
-      hpMult: Number((3.8 * Math.pow(1.4, k)).toFixed(1)),
-      dmgMult: Number((2.3 * Math.pow(1.26, k)).toFixed(2)),
-      speedMult: Number((1.12 + k * 0.028).toFixed(2)),
-      armorBonus: Math.min(0.42, Number((0.13 + k * 0.026).toFixed(3))),
-      eliteChance: Math.min(0.9, Number((0.34 + k * 0.056).toFixed(2))),
-      lootPowerMult: Number((1.85 * Math.pow(1.3, k)).toFixed(2)),
-      rarityMult: Number((1.75 + k * 0.42).toFixed(2)),
-      mythicBonus: Math.min(0.45, Number((0.08 + k * 0.036).toFixed(3))),
-      rewardMult: Number((2.2 * Math.pow(1.25, k)).toFixed(2)),
-      gearMastery: Number((0.12 + k * 0.055).toFixed(3)),
+      hpMult: Math.round(25 * Math.pow(10, k)),
+      dmgMult: Math.round(10 * Math.pow(8.5, k)),
+      speedMult: Number((1.14 + k * 0.028).toFixed(2)),
+      armorBonus: Math.min(0.48, Number((0.18 + k * 0.03).toFixed(3))),
+      eliteChance: Math.min(0.92, Number((0.36 + k * 0.056).toFixed(2))),
+      lootPowerMult: Number((6.5 * Math.pow(8.2, k)).toFixed(1)),
+      rarityMult: Number((1.55 + k * 0.22).toFixed(2)),
+      mythicBonus: Number((0.004 + k * 0.0014).toFixed(4)),
+      rewardMult: Math.round(8 * Math.pow(4.0, k)),
+      gearMastery: Number((0.15 + k * 0.06).toFixed(3)),
       preEnchantTier: k >= 7 ? 3 : k >= 3 ? 2 : 1,
-      desc: `地獄第 ${k} 重深淵！極限怪物與 Boss，神話紅裝與頂級戰力裝備大量湧現`,
+      desc: `地獄第 ${k} 重！每階 10 倍血量暴漲，必須逐層刷裝才打得動`,
     };
   }),
 ];
