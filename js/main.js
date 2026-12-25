@@ -3,10 +3,12 @@ import { ARTIFACTS, CONSUMABLES, ENEMY_TYPES, EQUIP_SLOTS, RARITIES } from './co
 import { sfx } from './audio.js';
 import {
   buildPublicProfile,
+  computeItemSalvageValue,
   computePlayerStats,
   generateItem,
   getTemplate,
   loadLocalSave,
+  meetsLootFilter,
   writeLocalSave,
   xpNeededForLevel,
 } from './storage.js';
@@ -951,21 +953,31 @@ class VoxelDungeonsGame {
       this.ui.lootNotice(`+${def.icon} ${def.name}`, 'item');
     }
     if (rw.item) {
-      this.save.inventory.push(rw.item);
-      if (this.save.inventory.length > 72) {
-        const dropIdx = this.save.inventory.findIndex((i) => this.save.equipped[i.slot] !== i.id);
-        if (dropIdx >= 0) this.save.inventory.splice(dropIdx, 1);
-      }
-      const rInfo = RARITIES[rw.item.rarity] || RARITIES.common;
-      sfx.loot(rw.item.rarity);
-      this.ui.lootNotice(`+${rw.item.name} (${rInfo.label}·${rw.item.power})`, rw.item.rarity);
-      if (rw.item.rarity === 'mythic') {
-        this.ui.toast(`🔴 神話紅裝入手：${rw.item.name}（力量 ${rw.item.power}）！`, 'warn');
-        const me = this.getLocalPlayer();
-        if (me) this._spawnWorldFloat(me.x, 2.3, me.z, `🔴 ${rw.item.name}`, 'hurt');
-      } else if (rw.item.rarity === 'unique') {
-        const me = this.getLocalPlayer();
-        if (me) this._spawnWorldFloat(me.x, 2.2, me.z, `★ ${rw.item.name}`, 'crit');
+      if (!meetsLootFilter(rw.item.rarity, this.save.lootFilter)) {
+        if (this.save.lootFilterMode === 'salvage') {
+          const emGain = computeItemSalvageValue(rw.item);
+          this.save.emeralds += emGain;
+          this.runEmeralds += emGain;
+          sfx.emerald();
+          this.ui.lootNotice(`♻️ 拆解 ${rw.item.name} +${emGain}💎`, 'common');
+        }
+      } else {
+        this.save.inventory.push(rw.item);
+        if (this.save.inventory.length > 72) {
+          const dropIdx = this.save.inventory.findIndex((i) => this.save.equipped[i.slot] !== i.id);
+          if (dropIdx >= 0) this.save.inventory.splice(dropIdx, 1);
+        }
+        const rInfo = RARITIES[rw.item.rarity] || RARITIES.common;
+        sfx.loot(rw.item.rarity);
+        this.ui.lootNotice(`+${rw.item.name} (${rInfo.label}·${rw.item.power})`, rw.item.rarity);
+        if (rw.item.rarity === 'mythic') {
+          this.ui.toast(`🔴 神話紅裝入手：${rw.item.name}（力量 ${rw.item.power}）！`, 'warn');
+          const me = this.getLocalPlayer();
+          if (me) this._spawnWorldFloat(me.x, 2.3, me.z, `🔴 ${rw.item.name}`, 'hurt');
+        } else if (rw.item.rarity === 'unique') {
+          const me = this.getLocalPlayer();
+          if (me) this._spawnWorldFloat(me.x, 2.2, me.z, `★ ${rw.item.name}`, 'crit');
+        }
       }
     }
     if (rw.floorCleared) {
@@ -1991,9 +2003,20 @@ class VoxelDungeonsGame {
       drop.visual.spinTarget.rotation.y = this.elapsed * 2.6;
       drop.visual.spinTarget.position.y = 0.5 + Math.sin(this.elapsed * 4.2 + drop.x) * 0.09;
 
+      const isIgnoredItem =
+        drop.kind === 'item' &&
+        !meetsLootFilter(drop.item.rarity, this.save.lootFilter) &&
+        this.save.lootFilterMode === 'ignore';
+      if (drop.kind === 'item') {
+        drop.visual.root.scale.setScalar(isIgnoredItem ? 0.68 : 1.0);
+      }
+
       if (drop.age < 0.28) continue;
+      if (isIgnoredItem && !this.net.isOnline()) continue;
+
       let picked = false;
       for (const p of alivePlayers) {
+        if (isIgnoredItem && p.isLocal) continue;
         const dist = Math.hypot(p.x - drop.x, p.z - drop.z);
         if (dist < 2.5) {
           drop.x += ((p.x - drop.x) / (dist || 1)) * 8.2 * dt;
@@ -2490,7 +2513,10 @@ class VoxelDungeonsGame {
         ? `Boss 已擊敗！前往傳送門 · ${swLabel}`
         : `${ch.chapterTitle} · 敵人 ${this.enemies.size} · ${swLabel}`;
 
-      this.ui.updateHud(this.save, me.hp, me.maxHp, this.floor, this.dungeon.biome.name, objective, {
+      const biomeLabel = this.dungeon.layoutName
+        ? `${this.dungeon.biome.name} · ${this.dungeon.layoutName}`
+        : this.dungeon.biome.name;
+      this.ui.updateHud(this.save, me.hp, me.maxHp, this.floor, biomeLabel, objective, {
         art0: me.artCd[0],
         art1: me.artCd[1],
         art2: me.artCd[2],

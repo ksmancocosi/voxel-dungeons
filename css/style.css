@@ -889,6 +889,75 @@ dialog::backdrop {
   font-size: 0.8rem;
 }
 
+.loot-filter-bar {
+  background: rgba(20, 17, 14, 0.85);
+  border: 1px solid #594c3f;
+  border-radius: 8px;
+  padding: 0.52rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+}
+
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.34rem;
+}
+
+.filter-label {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-weight: 700;
+  margin-right: 0.16rem;
+}
+
+.filter-pill {
+  background: #241f1b;
+  border: 2px solid #4c4239;
+  border-radius: 6px;
+  padding: 0.28rem 0.56rem;
+  min-block-size: 36px;
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: #d6cfc4;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.filter-pill.active-common {
+  background: #3a342e;
+  border-color: #d9d2c5;
+  color: #ffffff;
+}
+.filter-pill.active-rare {
+  background: #17344d;
+  border-color: var(--rare);
+  color: #8ee0ff;
+}
+.filter-pill.active-unique {
+  background: #423011;
+  border-color: var(--unique);
+  color: #ffe285;
+}
+.filter-pill.active-mythic {
+  background: #4a151d;
+  border-color: #ff4a5e;
+  color: #ff99a4;
+}
+.filter-pill.active-mode {
+  background: #1e4230;
+  border-color: var(--emerald);
+  color: #9effc4;
+}
+.filter-pill.salvage-bulk {
+  margin-left: auto;
+  background: #3b2a17;
+  border-color: #c98c32;
+  color: #ffd98a;
+}
+
 .equipped-loadout {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));

@@ -20,6 +20,7 @@ import {
   getEquippedItem,
   getTemplate,
   importSaveCode,
+  meetsLootFilter,
   salvageItem,
   upgradeItemEnchant,
   writeLocalSave,
@@ -70,6 +71,7 @@ export class UIManager {
       dlgCoop: document.getElementById('dlg-coop'),
       dlgResult: document.getElementById('dlg-result'),
       bagStats: document.getElementById('bag-stats-bar'),
+      lootFilterBar: document.getElementById('loot-filter-bar'),
       equippedLoadout: document.getElementById('equipped-loadout'),
       bagContent: document.getElementById('bag-content'),
       storyJournalContent: document.getElementById('story-journal-content'),
@@ -686,6 +688,95 @@ export class UIManager {
       <span>💎 <strong>${save.emeralds}</strong></span>
       <span>✨ <strong>${save.enchantPoints}</strong></span>
     `;
+
+    // Loot pickup rarity filter & low-tier auto-salvage controls
+    if (this.el.lootFilterBar) {
+      const curFilter = RARITIES[save.lootFilter] ? save.lootFilter : 'common';
+      const curMode = save.lootFilterMode === 'salvage' ? 'salvage' : 'ignore';
+      const filterOpts = [
+        { id: 'common', label: '⬜ 全部拾取' },
+        { id: 'rare', label: '🟦 藍裝以上' },
+        { id: 'unique', label: '🟨 金裝以上' },
+        { id: 'mythic', label: '🔴 僅撿紅裝' },
+      ];
+      const salvageableLow = save.inventory.filter(
+        (it) => save.equipped[it.slot] !== it.id && !meetsLootFilter(it.rarity, curFilter)
+      );
+
+      this.el.lootFilterBar.innerHTML = `
+        <div class="filter-row">
+          <span class="filter-label">🎯 拾取裝備等級</span>
+          ${filterOpts
+            .map(
+              (o) =>
+                `<button type="button" class="filter-pill ${curFilter === o.id ? `active-${o.id}` : ''}" data-loot-filter="${o.id}">${o.label}</button>`
+            )
+            .join('')}
+        </div>
+        ${
+          curFilter !== 'common'
+            ? `<div class="filter-row">
+                <span class="filter-label">低階裝備處理</span>
+                <button type="button" class="filter-pill ${curMode === 'ignore' ? 'active-mode' : ''}" data-loot-mode="ignore">🚫 忽略不撿</button>
+                <button type="button" class="filter-pill ${curMode === 'salvage' ? 'active-mode' : ''}" data-loot-mode="salvage">♻️ 走過自動拆解換💎</button>
+                ${
+                  salvageableLow.length > 0
+                    ? `<button type="button" class="filter-pill salvage-bulk" id="btn-bulk-salvage-low">♻️ 一鍵拆背包低階 (${salvageableLow.length})</button>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
+      `;
+
+      this.el.lootFilterBar.querySelectorAll('[data-loot-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sfx.click();
+          save.lootFilter = btn.dataset.lootFilter;
+          writeLocalSave(save);
+          const lbl = filterOpts.find((o) => o.id === save.lootFilter)?.label || '全部拾取';
+          this.toast(`拾取設定：${lbl}`, 'good');
+          this.renderBag(save);
+        });
+      });
+
+      this.el.lootFilterBar.querySelectorAll('[data-loot-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sfx.click();
+          save.lootFilterMode = btn.dataset.lootMode;
+          writeLocalSave(save);
+          this.toast(
+            save.lootFilterMode === 'salvage' ? '低階裝備走過將自動拆解換綠寶石！' : '低階裝備將留在地上不拾取',
+            'good'
+          );
+          this.renderBag(save);
+        });
+      });
+
+      document.getElementById('btn-bulk-salvage-low')?.addEventListener('click', () => {
+        const targets = save.inventory
+          .filter((it) => save.equipped[it.slot] !== it.id && !meetsLootFilter(it.rarity, curFilter))
+          .map((it) => it.id);
+        let totalEm = 0;
+        let totalPts = 0;
+        let count = 0;
+        targets.forEach((id) => {
+          const res = salvageItem(save, id);
+          if (res.ok) {
+            totalEm += res.emeraldGain;
+            totalPts += res.pointRefund;
+            count += 1;
+          }
+        });
+        if (count > 0) {
+          sfx.emerald();
+          this.actions.onEquipmentChanged();
+          this.renderBag(save);
+          const ptNote = totalPts > 0 ? `、返還 ${totalPts}✨` : '';
+          this.toast(`已拆解 ${count} 件低階裝備，獲得 +${totalEm}💎${ptNote}！`, 'good');
+        }
+      });
+    }
 
     // 6-slot equipped strip
     this.el.equippedLoadout.innerHTML = EQUIP_SLOTS.map((slot) => {

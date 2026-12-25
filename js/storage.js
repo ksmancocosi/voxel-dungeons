@@ -97,6 +97,17 @@ export function generateItem(slot, floor = 1, forcedRarity = null) {
   };
 }
 
+export const RARITY_RANK = { common: 0, rare: 1, unique: 2, mythic: 3 };
+
+export function meetsLootFilter(itemRarity, minRarity = 'common') {
+  return (RARITY_RANK[itemRarity] ?? 0) >= (RARITY_RANK[minRarity] ?? 0);
+}
+
+export function computeItemSalvageValue(item) {
+  if (!item) return 0;
+  return Math.round((10 + (item.power || 10) * 0.9) * (RARITIES[item.rarity]?.sellMult || 1));
+}
+
 export function createStarterSave(playerName = '方塊勇者') {
   const starterSword = {
     id: 'starter_sword',
@@ -188,6 +199,8 @@ export function createStarterSave(playerName = '方塊勇者') {
       clearedChapters: [],
     },
     inventory: [starterSword, starterBow, starterHelmet, starterArmor, starterOffhand, starterRing],
+    lootFilter: 'common',
+    lootFilterMode: 'ignore',
     muted: false,
     updatedAt: Date.now(),
   };
@@ -210,6 +223,8 @@ export function migrateSave(raw) {
     enchantPoints: Math.max(0, Math.min(250, Math.floor(Number(raw.enchantPoints) || 0))),
     highestFloor: Math.max(1, Math.min(99, Math.floor(Number(raw.highestFloor) || 1))),
     totalKills: Math.max(0, Math.floor(Number(raw.totalKills) || 0)),
+    lootFilter: RARITIES[raw.lootFilter] ? raw.lootFilter : 'common',
+    lootFilterMode: raw.lootFilterMode === 'salvage' ? 'salvage' : 'ignore',
     muted: Boolean(raw.muted),
     updatedAt: Date.now(),
   };
@@ -226,7 +241,7 @@ export function migrateSave(raw) {
           const enchants = Array.isArray(it.enchants)
             ? it.enchants
                 .filter((e) => e && ENCHANTMENTS[e.id])
-                .slice(0, 3)
+                .slice(0, 4)
                 .map((e) => ({
                   id: e.id,
                   tier: Math.max(0, Math.min(3, Math.floor(Number(e.tier) || 0))),

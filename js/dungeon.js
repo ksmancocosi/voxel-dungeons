@@ -19,43 +19,153 @@ export function generateDungeonData(seed, floor = 1) {
   const rand = createRng(seed * 7919 + floor * 101);
   const width = 84;
   const height = 84;
-  const grid = Array.from({ length: height }, () => new Uint8Array(width));
-  const rooms = [];
+  const rawGrid = Array.from({ length: height }, () => new Uint8Array(width));
+  const rawRooms = [];
 
   const carveRect = (x0, y0, w, h, tile = 1) => {
     for (let y = y0; y < y0 + h; y++) {
       for (let x = x0; x < x0 + w; x++) {
         if (x > 1 && x < width - 2 && y > 1 && y < height - 2) {
-          grid[y][x] = tile;
+          rawGrid[y][x] = tile;
         }
       }
     }
   };
 
-  // Large 10-region layout built for 4-player co-op exploration, side wings, traps, and a sealed Secret Vault
-  const roomSpecs = [
-    { cx: 42, cy: 73, w: 12, h: 10, type: 'spawn' },         // 0: South Spawn Hall
-    { cx: 42, cy: 58, w: 13, h: 10, type: 'combat' },        // 1: Outpost Courtyard (spikes)
-    { cx: 42, cy: 42, w: 14, h: 12, type: 'hub' },           // 2: Grand Crossroads Plaza (connects W, E, N, Secret)
-    { cx: 22, cy: 46, w: 13, h: 11, type: 'lava_hall' },     // 3: West Lava Rift (lava + bridges)
-    { cx: 11, cy: 29, w: 12, h: 11, type: 'switch_west' },   // 4: West Rune Sanctum (Switch #1)
-    { cx: 62, cy: 46, w: 13, h: 11, type: 'gauntlet' },      // 5: East Arrow & Bog Hall (dart turrets + bog)
-    { cx: 72, cy: 29, w: 12, h: 11, type: 'switch_east' },   // 6: East Rune Sanctum (Switch #2)
-    { cx: 42, cy: 27, w: 13, h: 10, type: 'north_trial' },   // 7: North Trial Hall (Switch #3 + mines)
-    { cx: 42, cy: 11, w: 16, h: 13, type: 'boss' },          // 8: Grand Boss Arena
-    { cx: 67, cy: 11, w: 12, h: 11, type: 'secret_vault' },  // 9: Hidden Golden Secret Vault (unlocked by 3 switches!)
+  // 4 genuinely distinct 10-room dungeon archetypes so every floor feels fresh
+  const archetypes = [
+    {
+      name: '雙翼宮殿',
+      specs: [
+        { cx: 42, cy: 73, w: 12, h: 10, role: 'spawn' },
+        { cx: 42, cy: 58, w: 13, h: 10, role: 'combat' },
+        { cx: 42, cy: 42, w: 14, h: 12, role: 'hub' },
+        { cx: 22, cy: 46, w: 13, h: 11, role: 'wing_a' },
+        { cx: 11, cy: 29, w: 12, h: 11, role: 'switch_a' },
+        { cx: 62, cy: 46, w: 13, h: 11, role: 'wing_b' },
+        { cx: 72, cy: 29, w: 12, h: 11, role: 'switch_b' },
+        { cx: 42, cy: 27, w: 13, h: 10, role: 'switch_c' },
+        { cx: 42, cy: 11, w: 16, h: 12, role: 'boss' },
+        { cx: 70, cy: 11, w: 12, h: 11, role: 'secret_vault' },
+      ],
+      edges: [
+        [0, 1, 'auto'],
+        [1, 2, 'auto'],
+        [2, 3, 'x'],
+        [3, 4, 'y'],
+        [2, 5, 'x'],
+        [5, 6, 'y'],
+        [2, 7, 'auto'],
+        [7, 8, 'auto'],
+        [4, 7, 'x'],
+        [6, 7, 'x'],
+      ],
+      vaultAnchor: 6,
+      switchRooms: [4, 6, 7],
+    },
+    {
+      name: '蛇形迷宮',
+      specs: [
+        { cx: 13, cy: 73, w: 12, h: 10, role: 'spawn' },
+        { cx: 37, cy: 72, w: 13, h: 10, role: 'combat' },
+        { cx: 64, cy: 70, w: 14, h: 11, role: 'wing_a' },
+        { cx: 72, cy: 49, w: 12, h: 11, role: 'switch_a' },
+        { cx: 46, cy: 48, w: 14, h: 12, role: 'hub' },
+        { cx: 18, cy: 48, w: 13, h: 11, role: 'wing_b' },
+        { cx: 14, cy: 27, w: 12, h: 11, role: 'switch_b' },
+        { cx: 42, cy: 27, w: 13, h: 10, role: 'switch_c' },
+        { cx: 68, cy: 25, w: 16, h: 13, role: 'boss' },
+        { cx: 42, cy: 10, w: 12, h: 10, role: 'secret_vault' },
+      ],
+      edges: [
+        [0, 1, 'x'],
+        [1, 2, 'x'],
+        [2, 3, 'y'],
+        [3, 4, 'x'],
+        [4, 5, 'x'],
+        [5, 6, 'y'],
+        [6, 7, 'x'],
+        [7, 8, 'x'],
+        [1, 4, 'y'],
+      ],
+      vaultAnchor: 7,
+      switchRooms: [3, 6, 7],
+    },
+    {
+      name: '雙環迴廊',
+      specs: [
+        { cx: 42, cy: 73, w: 12, h: 10, role: 'spawn' },
+        { cx: 15, cy: 59, w: 13, h: 10, role: 'wing_a' },
+        { cx: 13, cy: 38, w: 12, h: 10, role: 'switch_a' },
+        { cx: 18, cy: 19, w: 13, h: 10, role: 'combat' },
+        { cx: 69, cy: 59, w: 13, h: 10, role: 'wing_b' },
+        { cx: 71, cy: 38, w: 12, h: 10, role: 'switch_b' },
+        { cx: 68, cy: 24, w: 12, h: 10, role: 'combat2' },
+        { cx: 42, cy: 42, w: 14, h: 12, role: 'switch_c' },
+        { cx: 42, cy: 12, w: 16, h: 12, role: 'boss' },
+        { cx: 68, cy: 9, w: 12, h: 9, role: 'secret_vault' },
+      ],
+      edges: [
+        [0, 1, 'x'],
+        [1, 2, 'y'],
+        [2, 3, 'y'],
+        [3, 8, 'x'],
+        [0, 4, 'x'],
+        [4, 5, 'y'],
+        [5, 6, 'y'],
+        [6, 8, 'x'],
+        [2, 7, 'x'],
+        [5, 7, 'x'],
+        [0, 7, 'y'],
+      ],
+      vaultAnchor: 6,
+      switchRooms: [2, 5, 7],
+    },
+    {
+      name: '十字遺跡',
+      specs: [
+        { cx: 15, cy: 73, w: 12, h: 10, role: 'spawn' },
+        { cx: 42, cy: 50, w: 15, h: 12, role: 'hub' },
+        { cx: 14, cy: 48, w: 12, h: 11, role: 'wing_a' },
+        { cx: 14, cy: 24, w: 12, h: 11, role: 'switch_a' },
+        { cx: 70, cy: 50, w: 12, h: 11, role: 'wing_b' },
+        { cx: 70, cy: 72, w: 12, h: 11, role: 'switch_b' },
+        { cx: 42, cy: 73, w: 12, h: 10, role: 'combat' },
+        { cx: 42, cy: 28, w: 13, h: 10, role: 'switch_c' },
+        { cx: 42, cy: 11, w: 16, h: 12, role: 'boss' },
+        { cx: 70, cy: 21, w: 12, h: 11, role: 'secret_vault' },
+      ],
+      edges: [
+        [0, 6, 'x'],
+        [6, 1, 'y'],
+        [1, 2, 'x'],
+        [2, 3, 'y'],
+        [3, 7, 'x'],
+        [1, 4, 'x'],
+        [4, 5, 'y'],
+        [6, 5, 'x'],
+        [1, 7, 'y'],
+        [7, 8, 'y'],
+      ],
+      vaultAnchor: 4,
+      switchRooms: [3, 5, 7],
+    },
   ];
 
-  roomSpecs.forEach((spec, idx) => {
-    const fixed = idx === 0 || idx === 2 || idx === 8 || idx === 9;
-    const jx = fixed ? 0 : Math.floor((rand() - 0.5) * 3);
-    const jy = fixed ? 0 : Math.floor((rand() - 0.5) * 3);
-    const x = Math.max(2, Math.min(width - spec.w - 3, spec.cx - Math.floor(spec.w / 2) + jx));
-    const y = Math.max(2, Math.min(height - spec.h - 3, spec.cy - Math.floor(spec.h / 2) + jy));
-    carveRect(x, y, spec.w, spec.h, spec.type === 'secret_vault' ? 8 : 1);
-    rooms.push({
+  const arch = archetypes[Math.floor(rand() * archetypes.length)];
+
+  // Carve rooms with subtle jitter (keep vault & its anchor cleanly aligned so the gate seals tightly)
+  arch.specs.forEach((spec, idx) => {
+    const keepAligned =
+      idx === 0 || idx === 8 || idx === 9 || idx === arch.vaultAnchor;
+    const jx = keepAligned ? 0 : Math.floor((rand() - 0.5) * 4);
+    const jy = keepAligned ? 0 : Math.floor((rand() - 0.5) * 4);
+    const x = Math.max(3, Math.min(width - spec.w - 4, spec.cx - Math.floor(spec.w / 2) + jx));
+    const y = Math.max(3, Math.min(height - spec.h - 4, spec.cy - Math.floor(spec.h / 2) + jy));
+    carveRect(x, y, spec.w, spec.h, spec.role === 'secret_vault' ? 8 : 1);
+    rawRooms.push({
       id: idx,
-      type: spec.type,
+      type: spec.role,
       x,
       y,
       w: spec.w,
@@ -65,208 +175,237 @@ export function generateDungeonData(seed, floor = 1) {
     });
   });
 
-  // Wide 4-tile corridors so 4-player squads never bottleneck
-  const connect = (a, b, tile = 1) => {
+  // Wide 4-tile corridors; supports horizontal-first, vertical-first, or random bend
+  const connect = (a, b, bend = 'auto', tile = 1) => {
     let x = Math.floor(a.cx);
     let y = Math.floor(a.cy);
     const tx = Math.floor(b.cx);
     const ty = Math.floor(b.cy);
-    while (x !== tx) {
-      carveRect(x - 1, y - 1, 4, 4, tile);
-      x += Math.sign(tx - x);
-    }
-    while (y !== ty) {
-      carveRect(x - 1, y - 1, 4, 4, tile);
-      y += Math.sign(ty - y);
+    const horizFirst = bend === 'x' ? true : bend === 'y' ? false : rand() < 0.5;
+    const stepX = () => {
+      while (x !== tx) {
+        carveRect(x - 1, y - 1, 4, 4, tile);
+        x += Math.sign(tx - x);
+      }
+    };
+    const stepY = () => {
+      while (y !== ty) {
+        carveRect(x - 1, y - 1, 4, 4, tile);
+        y += Math.sign(ty - y);
+      }
+    };
+    if (horizFirst) {
+      stepX();
+      stepY();
+    } else {
+      stepY();
+      stepX();
     }
   };
 
-  connect(rooms[0], rooms[1]);
-  connect(rooms[1], rooms[2]);
-  connect(rooms[2], rooms[3]);
-  connect(rooms[3], rooms[4]);
-  connect(rooms[2], rooms[5]);
-  connect(rooms[5], rooms[6]);
-  connect(rooms[2], rooms[7]);
-  connect(rooms[7], rooms[8]);
-  // Loop side wings into north hall for fast team regrouping
-  connect(rooms[4], rooms[7]);
-  connect(rooms[6], rooms[7]);
+  arch.edges.forEach(([aIdx, bIdx, bend]) => {
+    connect(rawRooms[aIdx], rawRooms[bIdx], bend);
+  });
 
-  // Secret Vault corridor connected from East side of Boss Arena / East Sanctum, blocked by a 4-tile Sealed Gate!
-  const vaultRoom = rooms[9];
-  const eastSanctum = rooms[6];
-  const gateTiles = [];
+  // Connect Secret Vault (room 9) vertically from its anchor room and place a 2-row Sealed Gate across the doorway
+  const vaultRoom = rawRooms[9];
+  const anchorRoom = rawRooms[arch.vaultAnchor];
+  const rawGateTiles = [];
   {
     const gx = Math.floor(vaultRoom.cx);
     const startY = Math.floor(vaultRoom.y + vaultRoom.h);
-    const endY = Math.floor(eastSanctum.y);
-    for (let y = startY; y <= endY; y++) {
+    const endY = Math.floor(anchorRoom.y);
+    const lo = Math.min(startY, endY);
+    const hi = Math.max(startY, endY);
+    for (let y = lo; y <= hi; y++) {
       for (let dx = -1; dx <= 2; dx++) {
-        grid[y][gx + dx] = 1;
+        if (rawGrid[y]?.[gx + dx] !== 8) {
+          rawGrid[y][gx + dx] = 1;
+        }
       }
     }
-    // Place the sealed gate barrier across the vault entrance (2 rows thick so players cannot squeeze past)
     const gateY = startY + 1;
     for (let dy = 0; dy <= 1; dy++) {
       for (let dx = -1; dx <= 2; dx++) {
-        grid[gateY + dy][gx + dx] = 7;
-        gateTiles.push({ gx: gx + dx, gy: gateY + dy });
+        rawGrid[gateY + dy][gx + dx] = 7;
+        rawGateTiles.push({ gx: gx + dx, gy: gateY + dy });
       }
     }
   }
 
-  // Terrain features: Lava rifts + Wooden bridges + Bog slow zones
-  const lavaRoom = rooms[3];
-  {
-    const midY = Math.floor(lavaRoom.cy);
-    for (let x = lavaRoom.x + 1; x < lavaRoom.x + lavaRoom.w - 1; x++) {
-      grid[midY - 1][x] = 4;
-      grid[midY][x] = 4;
-      grid[midY + 1][x] = 4;
-    }
-    // Two wooden bridges crossing the lava rift
-    const bx1 = lavaRoom.x + 3;
-    const bx2 = lavaRoom.x + lavaRoom.w - 5;
-    [bx1, bx2].forEach((bx) => {
-      for (let dy = -1; dy <= 1; dy++) {
-        grid[midY + dy][bx] = 5;
-        grid[midY + dy][bx + 1] = 5;
-      }
-    });
+  // Randomly assign terrain themes across combat/wing/switch rooms (never spawn/boss/vault)
+  const themeCandidates = rawRooms.filter(
+    (r) => r.id !== 0 && r.id !== 8 && r.id !== 9
+  );
+  for (let i = themeCandidates.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [themeCandidates[i], themeCandidates[j]] = [themeCandidates[j], themeCandidates[i]];
   }
 
-  // Bog/slow mud patches in East Gauntlet, Crossroads corners, and North Trial
+  const lavaRooms = themeCandidates.slice(0, 2);
+  const bogRooms = themeCandidates.slice(2, 4);
+  const gauntletRooms = themeCandidates.slice(4, 7);
+
+  // Paint Lava Rifts + 2 safe Wooden Bridges in selected lava rooms
+  lavaRooms.forEach((rm) => {
+    const verticalCut = rand() < 0.45;
+    if (!verticalCut) {
+      const midY = Math.floor(rm.cy);
+      for (let x = rm.x + 1; x < rm.x + rm.w - 1; x++) {
+        if (rawGrid[midY - 1]?.[x] === 1) rawGrid[midY - 1][x] = 4;
+        if (rawGrid[midY]?.[x] === 1) rawGrid[midY][x] = 4;
+        if (rawGrid[midY + 1]?.[x] === 1) rawGrid[midY + 1][x] = 4;
+      }
+      const bx1 = rm.x + 2;
+      const bx2 = rm.x + rm.w - 4;
+      [bx1, bx2].forEach((bx) => {
+        for (let dy = -1; dy <= 1; dy++) {
+          if (rawGrid[midY + dy]?.[bx] === 4) rawGrid[midY + dy][bx] = 5;
+          if (rawGrid[midY + dy]?.[bx + 1] === 4) rawGrid[midY + dy][bx + 1] = 5;
+        }
+      });
+    } else {
+      const midX = Math.floor(rm.cx);
+      for (let y = rm.y + 1; y < rm.y + rm.h - 1; y++) {
+        if (rawGrid[y]?.[midX - 1] === 1) rawGrid[y][midX - 1] = 4;
+        if (rawGrid[y]?.[midX] === 1) rawGrid[y][midX] = 4;
+        if (rawGrid[y]?.[midX + 1] === 1) rawGrid[y][midX + 1] = 4;
+      }
+      const by1 = rm.y + 2;
+      const by2 = rm.y + rm.h - 4;
+      [by1, by2].forEach((by) => {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (rawGrid[by]?.[midX + dx] === 4) rawGrid[by][midX + dx] = 5;
+          if (rawGrid[by + 1]?.[midX + dx] === 4) rawGrid[by + 1][midX + dx] = 5;
+        }
+      });
+    }
+  });
+
+  // Paint Bog / Slow Mud patches in selected bog rooms
   const paintBog = (room, xOff, yOff, bw, bh) => {
     for (let y = room.y + yOff; y < room.y + yOff + bh; y++) {
       for (let x = room.x + xOff; x < room.x + xOff + bw; x++) {
-        if (grid[y]?.[x] === 1) grid[y][x] = 6;
+        if (rawGrid[y]?.[x] === 1) rawGrid[y][x] = 6;
       }
     }
   };
-  paintBog(rooms[5], 2, 2, 4, 4);
-  paintBog(rooms[5], 7, 5, 4, 4);
-  paintBog(rooms[7], 2, 2, 3, 5);
-  paintBog(rooms[7], 8, 2, 3, 5);
+  bogRooms.forEach((rm) => {
+    paintBog(rm, 2, 2, Math.min(4, rm.w - 4), Math.min(4, rm.h - 4));
+    paintBog(rm, Math.max(2, rm.w - 6), Math.max(2, rm.h - 6), 4, 4);
+  });
 
-  // Also add small lava pools inside the Grand Boss Arena edges for high-stakes dodging!
-  const bossRoom = rooms[8];
-  const bossLavaCorners = [
+  // Boss Arena corner lava hazards
+  const bossRoom = rawRooms[8];
+  [
     [bossRoom.x + 1, bossRoom.y + 1],
     [bossRoom.x + bossRoom.w - 3, bossRoom.y + 1],
     [bossRoom.x + 1, bossRoom.y + bossRoom.h - 3],
     [bossRoom.x + bossRoom.w - 3, bossRoom.y + bossRoom.h - 3],
-  ];
-  bossLavaCorners.forEach(([lx, ly]) => {
+  ].forEach(([lx, ly]) => {
     for (let dy = 0; dy < 2; dy++) {
       for (let dx = 0; dx < 2; dx++) {
-        if (grid[ly + dy]?.[lx + dx] === 1) grid[ly + dy][lx + dx] = 4;
+        if (rawGrid[ly + dy]?.[lx + dx] === 1) rawGrid[ly + dy][lx + dx] = 4;
       }
     }
   });
 
-  // Tactical pillars
-  const pillars = [];
+  // Tactical pillars in Boss & Hub rooms
+  const rawPillars = [];
   const placePillar = (gx, gy) => {
-    if (grid[gy]?.[gx] === 1) {
-      grid[gy][gx] = 2;
-      pillars.push({ x: gx, y: gy });
+    if (rawGrid[gy]?.[gx] === 1) {
+      rawGrid[gy][gx] = 2;
+      rawPillars.push({ x: gx, y: gy });
     }
   };
-  // Crossroads & Boss pillars
+  const hubRoom = rawRooms.find((r) => r.type === 'hub') || rawRooms[2];
   [
     [-3, -2],
     [3, -2],
     [-3, 2],
     [3, 2],
   ].forEach(([ox, oy]) => {
-    placePillar(Math.floor(rooms[2].cx) + ox, Math.floor(rooms[2].cy) + oy);
+    placePillar(Math.floor(hubRoom.cx) + ox, Math.floor(hubRoom.cy) + oy);
     placePillar(Math.floor(bossRoom.cx) + ox + Math.sign(ox), Math.floor(bossRoom.cy) + oy + Math.sign(oy));
   });
-  placePillar(Math.floor(rooms[1].cx) - 3, Math.floor(rooms[1].cy));
-  placePillar(Math.floor(rooms[1].cx) + 3, Math.floor(rooms[1].cy));
 
-  // 3 Ancient Rune Switches to unlock the Secret Golden Vault!
-  const switches = [
-    {
-      id: 0,
-      label: '西翼符文機關',
-      x: rooms[4].cx * TILE_SIZE,
-      z: (rooms[4].y + 2.5) * TILE_SIZE,
-    },
-    {
-      id: 1,
-      label: '東翼符文機關',
-      x: rooms[6].cx * TILE_SIZE,
-      z: (rooms[6].y + 2.5) * TILE_SIZE,
-    },
-    {
-      id: 2,
-      label: '北境試煉機關',
-      x: rooms[7].cx * TILE_SIZE,
-      z: rooms[7].cy * TILE_SIZE,
-    },
-  ];
+  // Ensure switch spot is safe normal floor (not lava/pillar)
+  const ensureSafeSpot = (wx, wz) => {
+    const gx = Math.floor(wx / TILE_SIZE);
+    const gy = Math.floor(wz / TILE_SIZE);
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const c = rawGrid[gy + dy]?.[gx + dx];
+        if (c === 2 || c === 4) rawGrid[gy + dy][gx + dx] = 1;
+      }
+    }
+  };
+
+  // 3 Ancient Rune Switches placed in archetype's 3 switch rooms
+  const switchNames = ['符文機關 Alpha', '符文機關 Beta', '符文機關 Omega'];
+  const rawSwitches = arch.switchRooms.map((rIdx, i) => {
+    const rm = rawRooms[rIdx];
+    const sx = (rm.cx + (rand() - 0.5) * 2.2) * TILE_SIZE;
+    const sz = (rm.cy + (rand() - 0.5) * 2.2) * TILE_SIZE;
+    ensureSafeSpot(sx, sz);
+    return { id: i, label: switchNames[i], x: sx, z: sz };
+  });
 
   // Mechanical Hazards: Spike traps, Dart Turrets, Explosive Rune Mines
-  const traps = [];
-  const addSpike = (x, z, phase = 0) => traps.push({ kind: 'spike', x, z, phase });
-  const addMine = (x, z) => traps.push({ kind: 'mine', x, z });
-  const addTurret = (x, z, dirX, dirZ, interval = 2.6, phase = 0) =>
-    traps.push({ kind: 'turret', x, z, dirX, dirZ, interval, phase });
+  const rawTraps = [];
+  const addSpike = (x, z, phase = 0) => rawTraps.push({ kind: 'spike', x, z, phase });
+  const addMine = (x, z) => rawTraps.push({ kind: 'mine', x, z });
+  const addTurret = (x, z, dirX, dirZ, interval = 2.5, phase = 0) =>
+    rawTraps.push({ kind: 'turret', x, z, dirX, dirZ, interval, phase });
 
-  // Courtyard spikes
-  addSpike((rooms[1].cx - 1.5) * TILE_SIZE, rooms[1].cy * TILE_SIZE, 0);
-  addSpike((rooms[1].cx + 1.5) * TILE_SIZE, rooms[1].cy * TILE_SIZE, 1.4);
-  addSpike(rooms[1].cx * TILE_SIZE, (rooms[1].cy - 2) * TILE_SIZE, 2.2);
+  gauntletRooms.forEach((rm, idx) => {
+    addSpike((rm.cx - 1.8) * TILE_SIZE, rm.cy * TILE_SIZE, idx * 0.7);
+    addSpike((rm.cx + 1.8) * TILE_SIZE, rm.cy * TILE_SIZE, idx * 0.7 + 1.5);
+    addMine((rm.cx + (idx % 2 === 0 ? 2.2 : -2.2)) * TILE_SIZE, (rm.cy + 2.0) * TILE_SIZE);
+  });
 
-  // Hub & North trial mines + spikes
-  addMine((rooms[2].cx - 2.5) * TILE_SIZE, (rooms[2].cy + 2.2) * TILE_SIZE);
-  addMine((rooms[2].cx + 2.5) * TILE_SIZE, (rooms[2].cy - 2.2) * TILE_SIZE);
-  addSpike((rooms[7].cx - 2) * TILE_SIZE, (rooms[7].cy + 2.2) * TILE_SIZE, 0.5);
-  addSpike((rooms[7].cx + 2) * TILE_SIZE, (rooms[7].cy - 2.2) * TILE_SIZE, 1.9);
-  addMine((rooms[7].cx + 2.4) * TILE_SIZE, (rooms[7].cy + 1.8) * TILE_SIZE);
-  addMine((rooms[4].cx - 2) * TILE_SIZE, (rooms[4].cy + 2) * TILE_SIZE);
+  bogRooms.forEach((rm, idx) => {
+    addTurret((rm.x + 0.8) * TILE_SIZE, (rm.cy - 2.2) * TILE_SIZE, 1, 0, 2.4 + idx * 0.25, idx * 0.6);
+    addTurret((rm.x + rm.w - 0.8) * TILE_SIZE, (rm.cy + 2.2) * TILE_SIZE, -1, 0, 2.4 + idx * 0.25, idx * 0.6 + 1.2);
+    addMine((rm.cx - 1.5) * TILE_SIZE, (rm.cy - 1.5) * TILE_SIZE);
+  });
 
-  // East Gauntlet & North Trial Dart Turrets firing across rooms
-  addTurret((rooms[5].x + 0.8) * TILE_SIZE, (rooms[5].cy - 2.5) * TILE_SIZE, 1, 0, 2.4, 0);
-  addTurret((rooms[5].x + rooms[5].w - 0.8) * TILE_SIZE, (rooms[5].cy + 2.5) * TILE_SIZE, -1, 0, 2.4, 1.2);
-  addTurret((rooms[7].x + 0.8) * TILE_SIZE, (rooms[7].cy - 1) * TILE_SIZE, 1, 0, 2.7, 0.7);
-  addTurret((rooms[6].x + rooms[6].w - 0.8) * TILE_SIZE, rooms[6].cy * TILE_SIZE, -1, 0, 2.9, 0.3);
+  lavaRooms.forEach((rm, idx) => {
+    addSpike(rm.cx * TILE_SIZE, (rm.y + 2.0) * TILE_SIZE, idx * 1.1);
+    addMine((rm.cx + 2.0) * TILE_SIZE, (rm.y + rm.h - 2.2) * TILE_SIZE);
+  });
 
   // Torches placed cleanly in room corners
-  const torches = [];
-  rooms.forEach((r) => {
-    torches.push(
+  const rawTorches = [];
+  rawRooms.forEach((r) => {
+    rawTorches.push(
       { x: (r.x + 0.7) * TILE_SIZE, z: (r.y + 0.7) * TILE_SIZE },
       { x: (r.x + r.w - 0.7) * TILE_SIZE, z: (r.y + r.h - 0.7) * TILE_SIZE }
     );
   });
 
-  // Regular chests + 3 Ultra-Reward Secret Vault Chests!
-  const chests = [
-    { id: `chest_hub_${floor}`, x: (rooms[2].x + 2) * TILE_SIZE, z: (rooms[2].y + 2) * TILE_SIZE, tier: 'common' },
-    { id: `chest_west_${floor}`, x: (rooms[4].x + 2) * TILE_SIZE, z: (rooms[4].y + rooms[4].h - 2) * TILE_SIZE, tier: 'rare' },
-    { id: `chest_east_${floor}`, x: (rooms[6].x + rooms[6].w - 2) * TILE_SIZE, z: (rooms[6].y + rooms[6].h - 2) * TILE_SIZE, tier: 'rare' },
-    { id: `chest_north_${floor}`, x: (rooms[7].x + rooms[7].w - 2) * TILE_SIZE, z: (rooms[7].y + 2) * TILE_SIZE, tier: 'rare' },
-    // Secret Vault Jackpot Chests!
-    { id: `vault_left_${floor}`, x: (vaultRoom.cx - 2.6) * TILE_SIZE, z: (vaultRoom.y + 2.6) * TILE_SIZE, tier: 'vault' },
-    { id: `vault_mid_${floor}`, x: vaultRoom.cx * TILE_SIZE, z: (vaultRoom.y + 2.2) * TILE_SIZE, tier: 'vault_mythic' },
-    { id: `vault_right_${floor}`, x: (vaultRoom.cx + 2.6) * TILE_SIZE, z: (vaultRoom.y + 2.6) * TILE_SIZE, tier: 'vault' },
+  // Regular chests + 3 Ultra-Reward Secret Vault Chests
+  const rawChests = [
+    { id: `chest_hub_${floor}`, x: (hubRoom.x + 2) * TILE_SIZE, z: (hubRoom.y + 2) * TILE_SIZE, tier: 'common' },
+    { id: `chest_sw0_${floor}`, x: (rawRooms[arch.switchRooms[0]].x + 2) * TILE_SIZE, z: (rawRooms[arch.switchRooms[0]].y + rawRooms[arch.switchRooms[0]].h - 2) * TILE_SIZE, tier: 'rare' },
+    { id: `chest_sw1_${floor}`, x: (rawRooms[arch.switchRooms[1]].x + rawRooms[arch.switchRooms[1]].w - 2) * TILE_SIZE, z: (rawRooms[arch.switchRooms[1]].y + rawRooms[arch.switchRooms[1]].h - 2) * TILE_SIZE, tier: 'rare' },
+    { id: `chest_sw2_${floor}`, x: (rawRooms[arch.switchRooms[2]].x + rawRooms[arch.switchRooms[2]].w - 2) * TILE_SIZE, z: (rawRooms[arch.switchRooms[2]].y + 2) * TILE_SIZE, tier: 'rare' },
+    { id: `vault_left_${floor}`, x: (vaultRoom.cx - 2.6) * TILE_SIZE, z: (vaultRoom.y + 2.5) * TILE_SIZE, tier: 'vault' },
+    { id: `vault_mid_${floor}`, x: vaultRoom.cx * TILE_SIZE, z: (vaultRoom.y + 2.1) * TILE_SIZE, tier: 'vault_mythic' },
+    { id: `vault_right_${floor}`, x: (vaultRoom.cx + 2.6) * TILE_SIZE, z: (vaultRoom.y + 2.5) * TILE_SIZE, tier: 'vault' },
   ];
 
-  // Rich enemy waves across the huge 84x84 dungeon (~48+ enemies + Secret Vault guard + Boss!)
-  const enemySpawns = [];
+  // Rich enemy waves across all rooms (~58+ enemies + Secret Vault guards + Boss)
+  const rawEnemies = [];
   const scaleAdd = Math.min(6, Math.floor((floor - 1) * 1.1));
-
   const addRoomMobs = (room, count, pool) => {
     for (let i = 0; i < count; i++) {
       let ex = room.cx * TILE_SIZE;
       let ez = room.cy * TILE_SIZE;
-      for (let tries = 0; tries < 14; tries++) {
+      for (let tries = 0; tries < 16; tries++) {
         const gx = Math.floor(room.x + 1 + rand() * (room.w - 2));
         const gy = Math.floor(room.y + 1 + rand() * (room.h - 2));
-        const cell = grid[gy]?.[gx];
+        const cell = rawGrid[gy]?.[gx];
         if (cell === 1 || cell === 6 || cell === 8) {
           ex = (gx + 0.5) * TILE_SIZE;
           ez = (gy + 0.5) * TILE_SIZE;
@@ -274,40 +413,125 @@ export function generateDungeonData(seed, floor = 1) {
         }
       }
       const type = pool[Math.floor(rand() * pool.length)];
-      enemySpawns.push({ type, x: ex, z: ez, roomId: room.id });
+      rawEnemies.push({ type, x: ex, z: ez, roomId: room.id });
     }
   };
 
-  addRoomMobs(rooms[1], 7 + scaleAdd, ['zombie', 'zombie', 'skeleton']);
-  addRoomMobs(rooms[2], 9 + scaleAdd, ['zombie', 'skeleton', 'boomer']);
-  addRoomMobs(rooms[3], 7 + scaleAdd, ['skeleton', 'boomer', 'zombie']);
-  addRoomMobs(rooms[4], 6 + Math.floor(scaleAdd * 0.7), ['zombie', 'skeleton', 'boomer']);
-  addRoomMobs(rooms[5], 8 + scaleAdd, ['skeleton', 'zombie', 'boomer']);
-  addRoomMobs(rooms[6], 6 + Math.floor(scaleAdd * 0.7), ['skeleton', 'boomer', 'zombie']);
-  addRoomMobs(rooms[7], 8 + scaleAdd, ['zombie', 'skeleton', 'boomer']);
-
-  // Boss + guards in Grand Boss Arena
-  enemySpawns.push({
-    type: 'golem_boss',
-    x: bossRoom.cx * TILE_SIZE,
-    z: bossRoom.cy * TILE_SIZE,
-    roomId: bossRoom.id,
+  rawRooms.forEach((rm) => {
+    if (rm.id === 0) return;
+    if (rm.id === 8) {
+      rawEnemies.push({ type: 'golem_boss', x: rm.cx * TILE_SIZE, z: rm.cy * TILE_SIZE, roomId: rm.id });
+      addRoomMobs(rm, 6 + Math.min(4, floor), ['skeleton', 'zombie', 'boomer']);
+    } else if (rm.id === 9) {
+      addRoomMobs(rm, 4, ['skeleton', 'boomer']);
+    } else if (rm.type === 'hub') {
+      addRoomMobs(rm, 9 + scaleAdd, ['zombie', 'skeleton', 'boomer']);
+    } else {
+      addRoomMobs(rm, 6 + Math.floor(scaleAdd * 0.8), ['zombie', 'skeleton', 'boomer']);
+    }
   });
-  addRoomMobs(bossRoom, 6 + Math.min(4, floor), ['skeleton', 'zombie', 'boomer']);
 
-  // Secret Vault elite ambush guards
-  addRoomMobs(vaultRoom, 4, ['skeleton', 'boomer']);
+  const rawSpawn = { x: rawRooms[0].cx * TILE_SIZE, z: rawRooms[0].cy * TILE_SIZE };
+  const rawPortal = { x: bossRoom.cx * TILE_SIZE, z: (bossRoom.y + 1.8) * TILE_SIZE };
 
-  const portalPos = {
-    x: bossRoom.cx * TILE_SIZE,
-    z: (bossRoom.y + 1.8) * TILE_SIZE,
+  // Apply random 8-way dihedral symmetry (4 rotations x mirror) so direction is never predictable!
+  const rot = Math.floor(rand() * 4);
+  const flipX = rand() < 0.5;
+  const worldSpan = width * TILE_SIZE;
+
+  const xformTile = (gx, gy) => {
+    let x = flipX ? width - 1 - gx : gx;
+    let y = gy;
+    for (let r = 0; r < rot; r++) {
+      const nx = width - 1 - y;
+      const ny = x;
+      x = nx;
+      y = ny;
+    }
+    return { gx: x, gy: y };
   };
+
+  const xformWorld = (wx, wz) => {
+    let x = flipX ? worldSpan - wx : wx;
+    let z = wz;
+    for (let r = 0; r < rot; r++) {
+      const nx = worldSpan - z;
+      const nz = x;
+      x = nx;
+      z = nz;
+    }
+    return { x, z };
+  };
+
+  const xformDir = (dx, dz) => {
+    let x = flipX ? -dx : dx;
+    let z = dz;
+    for (let r = 0; r < rot; r++) {
+      const nx = -z;
+      const nz = x;
+      x = nx;
+      z = nz;
+    }
+    return { dirX: x, dirZ: z };
+  };
+
+  const grid = Array.from({ length: height }, () => new Uint8Array(width));
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const cell = rawGrid[y][x];
+      if (cell !== 0) {
+        const t = xformTile(x, y);
+        grid[t.gy][t.gx] = cell;
+      }
+    }
+  }
+
+  const rooms = rawRooms.map((r) => {
+    const p1 = xformTile(r.x, r.y);
+    const p2 = xformTile(r.x + r.w - 1, r.y + r.h - 1);
+    const minX = Math.min(p1.gx, p2.gx);
+    const maxX = Math.max(p1.gx, p2.gx);
+    const minY = Math.min(p1.gy, p2.gy);
+    const maxY = Math.max(p1.gy, p2.gy);
+    const nw = maxX - minX + 1;
+    const nh = maxY - minY + 1;
+    return {
+      ...r,
+      x: minX,
+      y: minY,
+      w: nw,
+      h: nh,
+      cx: minX + nw / 2,
+      cy: minY + nh / 2,
+    };
+  });
+
+  const pillars = rawPillars.map((p) => {
+    const t = xformTile(p.x, p.y);
+    return { x: t.gx, y: t.gy };
+  });
+
+  const gateTiles = rawGateTiles.map(({ gx, gy }) => xformTile(gx, gy));
+  const switches = rawSwitches.map((sw) => ({ ...sw, ...xformWorld(sw.x, sw.z) }));
+  const traps = rawTraps.map((tr) => {
+    const pos = xformWorld(tr.x, tr.z);
+    if (tr.kind === 'turret') {
+      return { ...tr, ...pos, ...xformDir(tr.dirX, tr.dirZ) };
+    }
+    return { ...tr, ...pos };
+  });
+  const torches = rawTorches.map((t) => xformWorld(t.x, t.z));
+  const chests = rawChests.map((c) => ({ ...c, ...xformWorld(c.x, c.z) }));
+  const enemySpawns = rawEnemies.map((e) => ({ ...e, ...xformWorld(e.x, e.z) }));
+  const spawnPos = xformWorld(rawSpawn.x, rawSpawn.z);
+  const portalPos = xformWorld(rawPortal.x, rawPortal.z);
 
   const biome = DUNGEON_BIOMES[(floor - 1) % DUNGEON_BIOMES.length];
 
   return {
     seed,
     floor,
+    layoutName: arch.name,
     biome,
     width,
     height,
@@ -320,7 +544,7 @@ export function generateDungeonData(seed, floor = 1) {
     traps,
     gateTiles,
     enemySpawns,
-    spawnPos: { x: rooms[0].cx * TILE_SIZE, z: rooms[0].cy * TILE_SIZE },
+    spawnPos,
     portalPos,
   };
 }
