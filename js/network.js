@@ -1,7 +1,33 @@
 // PeerJS WebRTC P2P co-op networking (Host-Authoritative, 4-digit room code)
+// Includes STUN + free public TURN relays for mobile 4G/5G Symmetric NAT traversal
+// and automatic signaling reconnect when Host switches to LINE to share invite link.
 import { MAX_PLAYERS } from './config.js';
 
 const ROOM_PREFIX = 'vd-coop-2026-';
+
+const ICE_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+  ],
+  iceCandidatePoolSize: 6,
+};
 
 export class CoopNetwork {
   constructor(callbacks) {
@@ -12,11 +38,22 @@ export class CoopNetwork {
     this.myPeerId = 'local';
     this.connections = new Map(); // peerId -> DataConnection (used by host)
     this.hostConn = null; // used by client
+
+    // Auto-reconnect PeerJS signaling when mobile user returns from LINE/Messenger after sharing link!
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && this.peer && !this.peer.destroyed && this.peer.disconnected) {
+          try {
+            this.peer.reconnect();
+          } catch {}
+        }
+      });
+    }
   }
 
   _requirePeerLib() {
     if (typeof window.Peer === 'undefined') {
-      throw new Error('連線模組（PeerJS）尚未載入，請檢查網路狀態');
+      throw new Error('連線模組（PeerJS）尚未載入，請檢查網路或重新整理');
     }
     return window.Peer;
   }
@@ -49,12 +86,7 @@ export class CoopNetwork {
       let settled = false;
       const peer = new Peer(fullId, {
         debug: 1,
-        config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-          ],
-        },
+        config: ICE_CONFIG,
       });
 
       const timer = setTimeout(() => {
@@ -63,7 +95,7 @@ export class CoopNetwork {
           peer.destroy();
           reject(new Error('連線信令伺服器逾時，請稍後再試'));
         }
-      }, 10000);
+      }, 14000);
 
       peer.on('open', (id) => {
         if (settled) return;
@@ -75,6 +107,19 @@ export class CoopNetwork {
         this.myPeerId = id;
         this.cb.onStatusChange?.('host', code);
         resolve(code);
+      });
+
+      // Keep Host room alive if mobile OS briefly suspends the WebSocket when switching to LINE!
+      peer.on('disconnected', () => {
+        if (this.mode === 'host' && !peer.destroyed) {
+          setTimeout(() => {
+            if (!peer.destroyed && peer.disconnected) {
+              try {
+                peer.reconnect();
+              } catch {}
+            }
+          }, 1200);
+        }
       });
 
       peer.on('connection', (conn) => {
@@ -111,12 +156,11 @@ export class CoopNetwork {
           settled = true;
           clearTimeout(timer);
           if (err.type === 'unavailable-id' && !customCode) {
-            // Retry once with another random 4-digit code
             this.hostRoom(profile, this._generateCode()).then(resolve).catch(reject);
             return;
           }
           reject(new Error(`開房失敗：${err.type || err.message}`));
-        } else {
+        } else if (err.type !== 'network') {
           this.cb.onError?.(`連線異常：${err.type || err.message}`);
         }
       });
@@ -137,26 +181,21 @@ export class CoopNetwork {
       let settled = false;
       const peer = new Peer({
         debug: 1,
-        config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-          ],
-        },
+        config: ICE_CONFIG,
       });
 
       const timer = setTimeout(() => {
         if (!settled) {
           settled = true;
           peer.destroy();
-          reject(new Error('找不到房間或行動網路 NAT 阻擋，請確認房號與房主狀態'));
+          reject(new Error(`連線房間 #${code} 逾時：請確認房主畫面保持在前景，或改用 Chrome/Safari 開啟`));
         }
-      }, 11000);
+      }, 18000);
 
       peer.on('open', (id) => {
         this.peer = peer;
         this.myPeerId = id;
-        const conn = peer.connect(targetId, { reliable: true });
+        const conn = peer.connect(targetId, { reliable: true, serialization: 'json' });
         this.hostConn = conn;
 
         conn.on('open', () => {
@@ -186,11 +225,11 @@ export class CoopNetwork {
           }
         });
 
-        conn.on('error', () => {
+        conn.on('error', (err) => {
           if (!settled) {
             settled = true;
             clearTimeout(timer);
-            reject(new Error('無法連線到房主，請確認房號正確'));
+            reject(new Error(`無法連線到房主 #${code}（${err?.type || '通道中斷'}）`));
           }
         });
       });
@@ -199,7 +238,11 @@ export class CoopNetwork {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          reject(new Error(`加入失敗：${err.type || err.message}`));
+          if (err.type === 'peer-unavailable') {
+            reject(new Error(`找不到房間 #${code}！請房主切回遊戲畫面並確認房號正確`));
+          } else {
+            reject(new Error(`加入失敗：${err.type || err.message}`));
+          }
         } else {
           this.cb.onError?.(`連線中斷：${err.type || err.message}`);
         }
@@ -249,8 +292,6 @@ export class CoopNetwork {
     this.mode = 'solo';
     this.roomCode = '';
     this.myPeerId = 'local';
-    if (notify) {
-      this.cb.onStatusChange?.('solo', '');
-    }
+    if (notify) this.cb.onStatusChange?.('solo', '');
   }
 }

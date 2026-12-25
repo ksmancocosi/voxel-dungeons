@@ -390,7 +390,14 @@ export class UIManager {
     let summary = `本機存檔：Lv.${save.level} · 戰力 ${formatNum(stats.powerScore)} · 綠寶石 ${formatNum(save.emeralds)} · 進度第 ${save.highestFloor} 章`;
     if (inviteRoom) {
       this.el.inputRoomCode.value = inviteRoom;
-      summary += ` ｜ 偵測到邀請房號 ${inviteRoom}，按「連線開房 / 加入」直接入隊！`;
+      const ua = navigator.userAgent || '';
+      const isInApp = /Line\/|FBAN|FBAV|Instagram/i.test(ua);
+      summary += isInApp
+        ? ` ｜ ⚠️ 偵測到 LINE/App 內建瀏覽器，請點右上「使用預設瀏覽器開啟（Chrome/Safari）」再加入房間 #${inviteRoom}！`
+        : ` ｜ 偵測到邀請房號 #${inviteRoom}，點「🚀 立即加入戰局」直接連線！`;
+      setTimeout(() => {
+        if (!this.el.dlgCoop.open) this.openCoop();
+      }, 260);
     }
     this.el.titleSummary.textContent = summary;
   }
