@@ -2080,6 +2080,10 @@ class VoxelDungeonsGame {
         });
         alivePlayers.forEach((p) => {
           if (Math.hypot(p.x - hz.x, p.z - hz.z) <= hz.radius) {
+            if (hz.isFrost) {
+              p.chillTimer = Math.max(p.chillTimer || 0, 2.5);
+              this._broadcastAndShowDmg(p.x, p.z, '❄️ 凍傷緩速!', 'frost');
+            }
             this._damagePlayer(p, hz.damage);
           }
         });
@@ -2352,13 +2356,16 @@ class VoxelDungeonsGame {
             });
           }
         } else if (en.isBoss) {
-          // Multi-phase challenging Boss AI
+          // 5 Distinct Multi-Phase Biome Boss AIs!
+          const bStyle = cfg.bossStyle || 'golem';
+          const bGlow = cfg.glowColor || 0xff3b1f;
+
           if (!en.enraged && en.hp <= en.maxHp * 0.5) {
             en.enraged = true;
             en.speed *= 1.28;
             this._broadcastAndShowDmg(en.x, en.z, '💢 狂暴覺醒!', 'hurt');
-            this.ui.toast(`⚠️ ${en.name} 進入狂暴二階段！攻勢大幅強化！`, 'warn');
-            this._spawnRingVfx(en.x, en.z, 0xff2b1a, 6.2);
+            this.ui.toast(`⚠️ ${en.name} 進入狂暴二階段！終極招式解禁！`, 'warn');
+            this._spawnRingVfx(en.x, en.z, bGlow, 6.4);
             sfx.explode();
           }
 
@@ -2366,36 +2373,50 @@ class VoxelDungeonsGame {
           en.summonCd = Math.max(0, (en.summonCd || 0) - dt);
           en.chargeCd = Math.max(0, (en.chargeCd || 0) - dt);
 
-          // Active seismic slam windup
+          // Active telegraphed slam / cleave detonation
           if (en.slamWindup > 0) {
             en.slamWindup -= dt;
             if (en.slamWindup <= 0) {
               const slamRad = cfg.slamRadius + (en.enraged ? 0.9 : 0);
-              this._spawnRingVfx(en.x, en.z, 0xff421f, slamRad);
-              this._spawnVoxelBurst(en.x, 0.6, en.z, 0xff6229, 18);
+              this._spawnRingVfx(en.x, en.z, bGlow, slamRad);
+              this._spawnVoxelBurst(en.x, 0.6, en.z, bGlow, 20);
               sfx.explode();
               this.screenShake = Math.max(this.screenShake, 0.36);
-              this.net.broadcast({ type: 'event', kind: 'ring', x: en.x, z: en.z, color: 0xff421f, radius: slamRad, sound: 'explode' });
+              this.net.broadcast({ type: 'event', kind: 'ring', x: en.x, z: en.z, color: bGlow, radius: slamRad, sound: 'explode' });
               alivePlayers.forEach((p) => {
                 if (Math.hypot(p.x - en.x, p.z - en.z) <= slamRad) {
+                  if (bStyle === 'lich') p.chillTimer = Math.max(p.chillTimer || 0, 2.5);
                   this._damagePlayer(p, Math.round(en.damage * (en.enraged ? 1.25 : 1.0)), en);
                 }
               });
-              // Enraged slam also bursts 8 radial redstone fireballs!
-              if (en.enraged) {
-                for (let k = 0; k < 8; k++) {
-                  const ang = (k / 8) * Math.PI * 2;
-                  const vx = Math.sin(ang) * 11.5;
-                  const vz = Math.cos(ang) * 11.5;
-                  this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: Math.round(en.damage * 0.68), isEnemy: true, isFireball: true, life: 1.5 });
-                  this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true, fireball: true });
+              // Radial nova burst (always on Dragon/Reaper enraged, or Golem/Forge enraged)
+              if (en.enraged || bStyle === 'dragon') {
+                const novaCount = bStyle === 'dragon' ? 12 : bStyle === 'reaper' ? 10 : 8;
+                for (let k = 0; k < novaCount; k++) {
+                  const ang = (k / novaCount) * Math.PI * 2;
+                  const vx = Math.sin(ang) * 11.8;
+                  const vz = Math.cos(ang) * 11.8;
+                  const isFire = bStyle === 'golem' || bStyle === 'forge' || bStyle === 'dragon';
+                  this._spawnProjectile({
+                    x: en.x,
+                    z: en.z,
+                    vx,
+                    vz,
+                    damage: Math.round(en.damage * 0.66),
+                    isEnemy: true,
+                    isFireball: isFire,
+                    isFrost: bStyle === 'lich',
+                    color: bGlow,
+                    life: 1.5,
+                  });
+                  this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true, fireball: isFire, color: bGlow });
                 }
               }
             }
           } else if (en.chargeTimer > 0) {
-            // Enraged bull-rush charge!
+            // Boss Bull-Rush / Dragon Charge
             en.chargeTimer -= dt;
-            const rushSpd = 12.2;
+            const rushSpd = bStyle === 'dragon' ? 13.5 : 12.2;
             moveWithSlide(this.dungeon, en, en.chargeDirX * rushSpd * dt, en.chargeDirZ * rushSpd * dt, en.radius);
             moving = true;
             alivePlayers.forEach((p) => {
@@ -2404,49 +2425,167 @@ class VoxelDungeonsGame {
               }
             });
           } else {
-            // Summon 2 classed reinforcements periodically in enraged phase
+            // Biome-themed Enraged Summons
             if (en.enraged && en.summonCd <= 0 && this.enemies.size < 75) {
-              en.summonCd = 14.0;
+              en.summonCd = 13.5;
               this._broadcastAndShowDmg(en.x, en.z, '召喚精銳援軍!', 'hurt');
-              const pool = ['berserker', 'assassin', 'crossbow_pillager', 'boomer', 'skeleton'];
+              const poolMap = {
+                golem: ['berserker', 'crossbow_pillager', 'boomer', 'skeleton'],
+                forge: ['pyromancer', 'berserker', 'boomer'],
+                reaper: ['assassin', 'necromancer'],
+                lich: ['frost_mage', 'shield_guard'],
+                dragon: ['shield_guard', 'priest', 'berserker', 'assassin'],
+              };
+              const pool = poolMap[bStyle] || poolMap.golem;
               for (let s = 0; s < 2; s++) {
                 const ang = Math.random() * Math.PI * 2;
                 const sx = en.x + Math.cos(ang) * 2.8;
                 const sz = en.z + Math.sin(ang) * 2.8;
-                const chosen = pool[Math.floor(Math.random() * pool.length)];
-                this._spawnEnemy(chosen, sx, sz, true);
-                this._spawnRingVfx(sx, sz, 0xff5a2b, 2.0);
+                if (isWalkable(this.dungeon, sx, sz, 0.5)) {
+                  const chosen = pool[Math.floor(Math.random() * pool.length)];
+                  this._spawnEnemy(chosen, sx, sz, true);
+                  this._spawnRingVfx(sx, sz, bGlow, 2.2);
+                }
               }
             }
 
-            // Enraged bull-rush trigger at mid distance
-            if (en.enraged && en.chargeCd <= 0 && dist > 4.2 && dist < 11.5) {
-              en.chargeCd = 6.2;
+            // Signature Boss Special Skills (skillCd)
+            if (en.skillCd <= 0 && dist < 14.5) {
+              if (bStyle === 'forge') {
+                // Lava Meteor Shower: 3-5 staggered magma meteors around player!
+                en.skillCd = en.enraged ? 4.4 : 6.0;
+                const count = en.enraged ? 5 : 3;
+                this._broadcastAndShowDmg(en.x, en.z, '🔥 熔岩隕石雨!', 'hurt');
+                for (let m = 0; m < count; m++) {
+                  const ang = (m / count) * Math.PI * 2 + Math.random() * 0.6;
+                  const rOff = m === 0 ? 0 : 2.6 + Math.random() * 1.4;
+                  const mx = target.x + Math.cos(ang) * rOff;
+                  const mz = target.z + Math.sin(ang) * rOff;
+                  const dur = 0.8 + m * 0.14;
+                  this._spawnTelegraphVfx(mx, mz, 2.7, dur);
+                  this.net.broadcast({ type: 'event', kind: 'telegraph', x: mx, z: mz, radius: 2.7, duration: dur });
+                  this.delayedHazards.push({ x: mx, z: mz, radius: 2.7, timer: dur, damage: Math.round(en.damage * 0.92), color: 0xff621f });
+                }
+              } else if (bStyle === 'reaper') {
+                // Void Blink Cleave: teleports beside target & winds up fast scythe cleave!
+                en.skillCd = en.enraged ? 3.8 : 5.2;
+                const bx = target.x - Math.sin(target.rotY) * 2.2;
+                const bz = target.z - Math.cos(target.rotY) * 2.2;
+                if (isWalkable(this.dungeon, bx, bz, en.radius)) {
+                  this._spawnRingVfx(en.x, en.z, 0xb852ff, 2.6);
+                  en.x = bx;
+                  en.z = bz;
+                  this._spawnRingVfx(en.x, en.z, 0xb852ff, 2.8);
+                  this.net.broadcast({ type: 'event', kind: 'ring', x: en.x, z: en.z, color: 0xb852ff, radius: 2.8 });
+                  this._broadcastAndShowDmg(en.x, en.z, '⚡ 虛空瞬斬!', 'hurt');
+                  en.slamWindup = 0.44;
+                  const cleaveRad = cfg.slamRadius;
+                  this._spawnTelegraphVfx(en.x, en.z, cleaveRad, en.slamWindup);
+                  this.net.broadcast({ type: 'event', kind: 'telegraph', x: en.x, z: en.z, radius: cleaveRad, duration: en.slamWindup });
+                  sfx.roll();
+                }
+              } else if (bStyle === 'lich') {
+                // Blizzard Prison: 4 chilling ice-spike rings!
+                en.skillCd = en.enraged ? 4.5 : 6.2;
+                this._broadcastAndShowDmg(en.x, en.z, '❄️ 暴風雪獄!', 'frost');
+                const offsets = [
+                  [0, 0],
+                  [3.2, 0],
+                  [-3.2, 0],
+                  [0, 3.2],
+                  [0, -3.2],
+                ];
+                offsets.slice(0, en.enraged ? 5 : 4).forEach(([ox, oz], idx) => {
+                  const mx = target.x + ox;
+                  const mz = target.z + oz;
+                  const dur = 0.85 + idx * 0.1;
+                  this._spawnTelegraphVfx(mx, mz, 2.5, dur);
+                  this.net.broadcast({ type: 'event', kind: 'telegraph', x: mx, z: mz, radius: 2.5, duration: dur });
+                  this.delayedHazards.push({ x: mx, z: mz, radius: 2.5, timer: dur, damage: Math.round(en.damage * 0.88), color: 0x5ce1ff, isFrost: true });
+                });
+              } else if (bStyle === 'dragon') {
+                // Crimson Meteor Cross: 5 scorching redstone pillars in X pattern!
+                en.skillCd = en.enraged ? 4.2 : 5.8;
+                this._broadcastAndShowDmg(en.x, en.z, '🔥 終焉紅石光柱!', 'hurt');
+                [
+                  [0, 0],
+                  [3.0, 3.0],
+                  [-3.0, 3.0],
+                  [3.0, -3.0],
+                  [-3.0, -3.0],
+                ].forEach(([ox, oz], idx) => {
+                  const mx = target.x + ox;
+                  const mz = target.z + oz;
+                  const dur = 0.78 + idx * 0.08;
+                  this._spawnTelegraphVfx(mx, mz, 2.6, dur);
+                  this.net.broadcast({ type: 'event', kind: 'telegraph', x: mx, z: mz, radius: 2.6, duration: dur });
+                  this.delayedHazards.push({ x: mx, z: mz, radius: 2.6, timer: dur, damage: Math.round(en.damage * 0.95), color: 0xff2942 });
+                });
+              }
+            }
+
+            // Bull-Rush / Dragon Charge (Golem, Forge, Dragon)
+            if ((bStyle === 'golem' || bStyle === 'forge' || bStyle === 'dragon') && en.enraged && en.chargeCd <= 0 && dist > 4.2 && dist < 11.5) {
+              en.chargeCd = 6.0;
               en.chargeTimer = 0.55;
               en.chargeDirX = dx / dist;
               en.chargeDirZ = dz / dist;
-              this._broadcastAndShowDmg(en.x, en.z, '衝鋒猛撞!', 'hurt');
+              this._broadcastAndShowDmg(en.x, en.z, bStyle === 'dragon' ? '🐉 魔龍俯衝!' : '💢 衝鋒猛撞!', 'hurt');
               sfx.roll();
-            } else if (en.fireballCd <= 0 && dist > 3.5 && dist < 13.5) {
-              // Triple redstone fireball fan!
-              en.fireballCd = en.enraged ? 2.6 : 3.6;
+            } else if (en.fireballCd <= 0 && dist > 3.2 && dist < 14.0) {
+              // Boss-specific ranged barrage!
               const baseAng = Math.atan2(dx, dz);
-              const spreads = en.enraged ? [-0.36, -0.18, 0, 0.18, 0.36] : [-0.24, 0, 0.24];
-              spreads.forEach((off) => {
-                const ang = baseAng + off;
-                const vx = Math.sin(ang) * 12.2;
-                const vz = Math.cos(ang) * 12.2;
-                this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: Math.round(en.damage * 0.72), isEnemy: true, isFireball: true, life: 1.5 });
-                this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true, fireball: true });
-              });
+              if (bStyle === 'reaper') {
+                en.fireballCd = en.enraged ? 2.4 : 3.3;
+                const count = en.enraged ? 10 : 8;
+                this._broadcastAndShowDmg(en.x, en.z, '🌀 虛空螺旋彈!', 'hurt');
+                for (let k = 0; k < count; k++) {
+                  const ang = baseAng + (k / count) * Math.PI * 2;
+                  const vx = Math.sin(ang) * 11.6;
+                  const vz = Math.cos(ang) * 11.6;
+                  this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: Math.round(en.damage * 0.65), isEnemy: true, color: 0xc46bff, life: 1.5 });
+                  this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true, color: 0xc46bff });
+                }
+              } else if (bStyle === 'lich') {
+                en.fireballCd = en.enraged ? 2.1 : 3.0;
+                const spreads = en.enraged ? [-0.36, -0.18, 0, 0.18, 0.36] : [-0.26, -0.13, 0, 0.13, 0.26];
+                spreads.forEach((off) => {
+                  const ang = baseAng + off;
+                  const vx = Math.sin(ang) * 13.8;
+                  const vz = Math.cos(ang) * 13.8;
+                  this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: Math.round(en.damage * 0.68), isEnemy: true, isFrost: true, color: 0x6beeff, life: 1.5 });
+                  this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true, color: 0x6beeff });
+                });
+              } else if (bStyle === 'dragon') {
+                en.fireballCd = en.enraged ? 2.2 : 3.1;
+                this._broadcastAndShowDmg(en.x, en.z, '🔥 魔龍烈焰息!', 'hurt');
+                const spreads = en.enraged ? [-0.45, -0.3, -0.15, 0, 0.15, 0.3, 0.45] : [-0.32, -0.16, 0, 0.16, 0.32];
+                spreads.forEach((off) => {
+                  const ang = baseAng + off;
+                  const vx = Math.sin(ang) * 13.0;
+                  const vz = Math.cos(ang) * 13.0;
+                  this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: Math.round(en.damage * 0.72), isEnemy: true, isFireball: true, color: 0xff2942, life: 1.5 });
+                  this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true, fireball: true, color: 0xff2942 });
+                });
+              } else {
+                en.fireballCd = en.enraged ? 2.5 : 3.5;
+                const spreads = bStyle === 'forge' || en.enraged ? [-0.36, -0.18, 0, 0.18, 0.36] : [-0.24, 0, 0.24];
+                spreads.forEach((off) => {
+                  const ang = baseAng + off;
+                  const vx = Math.sin(ang) * 12.2;
+                  const vz = Math.cos(ang) * 12.2;
+                  this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: Math.round(en.damage * 0.72), isEnemy: true, isFireball: true, color: bGlow, life: 1.5 });
+                  this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true, fireball: true, color: bGlow });
+                });
+              }
               sfx.bow();
             } else if (dist > cfg.attackRange) {
               moveWithSlide(this.dungeon, en, (dx / dist) * effSpeed * dt, (dz / dist) * effSpeed * dt, en.radius);
               moving = true;
             } else if (en.attackCd <= 0) {
-              // Start telegraphed seismic slam!
+              // Telegraphed Seismic Slam / Void Cleave / Frost Nova
               en.attackCd = en.enraged ? 1.55 : 2.15;
-              en.slamWindup = en.enraged ? 0.48 : 0.6;
+              en.slamWindup = en.enraged ? 0.46 : 0.58;
               const slamRad = cfg.slamRadius + (en.enraged ? 0.9 : 0);
               this._spawnTelegraphVfx(en.x, en.z, slamRad, en.slamWindup);
               this.net.broadcast({ type: 'event', kind: 'telegraph', x: en.x, z: en.z, radius: slamRad, duration: en.slamWindup });

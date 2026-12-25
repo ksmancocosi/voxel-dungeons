@@ -453,11 +453,18 @@ export function generateDungeonData(seed, floor = 1) {
     },
   ];
 
+  const biome = DUNGEON_BIOMES[(floor - 1) % DUNGEON_BIOMES.length];
+
   rawRooms.forEach((rm, idx) => {
     if (rm.id === 0) return;
     if (rm.id === 8) {
-      // Boss Arena: Golem Boss + Royal Classed Retinue
-      rawEnemies.push({ type: 'golem_boss', x: rm.cx * TILE_SIZE, z: rm.cy * TILE_SIZE, roomId: rm.id });
+      // Boss Arena: Biome-specific multi-phase Boss + Royal Classed Retinue
+      rawEnemies.push({
+        type: biome.bossType || 'golem_boss',
+        x: rm.cx * TILE_SIZE,
+        z: rm.cy * TILE_SIZE,
+        roomId: rm.id,
+      });
       addSpecificMobs(rm, ['shield_guard', 'priest', 'pyromancer']);
       addRoomMobs(rm, 4 + Math.min(4, floor), ['crossbow_pillager', 'berserker', 'frost_mage', 'boomer', 'assassin']);
     } else if (rm.id === 9) {
@@ -568,8 +575,6 @@ export function generateDungeonData(seed, floor = 1) {
   const enemySpawns = rawEnemies.map((e) => ({ ...e, ...xformWorld(e.x, e.z) }));
   const spawnPos = xformWorld(rawSpawn.x, rawSpawn.z);
   const portalPos = xformWorld(rawPortal.x, rawPortal.z);
-
-  const biome = DUNGEON_BIOMES[(floor - 1) % DUNGEON_BIOMES.length];
 
   return {
     seed,
@@ -687,6 +692,12 @@ export function buildDungeonMesh(dungeon) {
     return mesh;
   };
 
+  const wallCapGeo = new THREE.BoxGeometry(TILE_SIZE * 1.04, 0.22, TILE_SIZE * 1.04);
+  const pillarBaseGeo = new THREE.BoxGeometry(TILE_SIZE * 0.88, 0.3, TILE_SIZE * 0.88);
+  const pillarRuneGeo = new THREE.BoxGeometry(TILE_SIZE * 0.76, 0.16, TILE_SIZE * 0.76);
+  const wallCapMat = new THREE.MeshLambertMaterial({ map: wallTopTex });
+  const pillarRuneMat = new THREE.MeshBasicMaterial({ color: biome.particle || 0xffc847 });
+
   makeInstanced(floorGeo, floorMatA, floorCoordsA, -0.25, false, true);
   makeInstanced(floorGeo, floorMatB, floorCoordsB, -0.25, false, true);
   makeInstanced(lavaGeo, lavaMat, lavaCoords, -0.34, false, false);
@@ -694,51 +705,138 @@ export function buildDungeonMesh(dungeon) {
   makeInstanced(floorGeo, bogMat, bogCoords, -0.29, false, true);
   makeInstanced(floorGeo, vaultMat, vaultCoords, -0.25, false, true);
   makeInstanced(wallGeo, wallMats, wallCoords, 1.4, true, true);
+  makeInstanced(wallCapGeo, wallCapMat, wallCoords, 2.86, false, true);
   makeInstanced(pillarGeo, wallMats, pillarCoords, 1.5, true, true);
-  makeInstanced(capGeo, new THREE.MeshLambertMaterial({ map: wallTopTex }), pillarCoords, 2.95, true, true);
+  makeInstanced(pillarBaseGeo, wallCapMat, pillarCoords, 0.15, true, true);
+  makeInstanced(pillarRuneGeo, pillarRuneMat, pillarCoords, 1.65, false, false);
+  makeInstanced(capGeo, wallCapMat, pillarCoords, 2.95, true, true);
 
-  // Movable Sealed Secret Vault Gate (drops down into ground when all 3 rune switches are triggered!)
+  // Wooden Bridge Side Posts (placed cleanly on edges bordering lava so bridges look handcrafted)
+  const bridgePosts = [];
+  bridgeCoords.forEach(([bx, by]) => {
+    const cx = (bx + 0.5) * TILE_SIZE;
+    const cz = (by + 0.5) * TILE_SIZE;
+    if (grid[by]?.[bx - 1] === 4) bridgePosts.push([cx - 0.86, cz]);
+    if (grid[by]?.[bx + 1] === 4) bridgePosts.push([cx + 0.86, cz]);
+    if (grid[by - 1]?.[bx] === 4) bridgePosts.push([cx, cz - 0.86]);
+    if (grid[by + 1]?.[bx] === 4) bridgePosts.push([cx, cz + 0.86]);
+  });
+  if (bridgePosts.length > 0) {
+    const postGeo = new THREE.BoxGeometry(0.18, 0.72, 0.18);
+    const postMat = new THREE.MeshLambertMaterial({ color: 0x5c391f });
+    const postInst = new THREE.InstancedMesh(postGeo, postMat, bridgePosts.length);
+    postInst.castShadow = true;
+    bridgePosts.forEach(([px, pz], i) => {
+      dummy.position.set(px, 0.34, pz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      postInst.setMatrixAt(i, dummy.matrix);
+    });
+    postInst.instanceMatrix.needsUpdate = true;
+    group.add(postInst);
+  }
+
+  // Movable Sealed Secret Vault Gate (ornate gold-rune obsidian barrier)
   const gateGroup = new THREE.Group();
   const gateBarMat = new THREE.MeshStandardMaterial({
-    color: 0x3b2c38,
+    color: 0x2c2233,
     emissive: 0xd99b26,
-    emissiveIntensity: 0.32,
-    metalness: 0.45,
-    roughness: 0.4,
+    emissiveIntensity: 0.38,
+    metalness: 0.55,
+    roughness: 0.32,
   });
+  const gateRuneMat = new THREE.MeshBasicMaterial({ color: 0xffe066 });
   gateTiles.forEach(({ gx, gy }) => {
     const block = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE * 0.96, 2.8, TILE_SIZE * 0.96), gateBarMat);
     block.position.set((gx + 0.5) * TILE_SIZE, 1.4, (gy + 0.5) * TILE_SIZE);
     block.castShadow = true;
+    const runeBand = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE * 0.99, 0.22, TILE_SIZE * 0.99), gateRuneMat);
+    runeBand.position.y = 0.25;
+    block.add(runeBand);
     gateGroup.add(block);
   });
   group.add(gateGroup);
 
-  // Decorative carpets in Spawn, Crossroads Hub, Boss Arena & Secret Vault
+  // Decorative royal carpets + corner props (crates, biome obelisks, Secret Vault treasure piles!)
   const carpetMat = new THREE.MeshLambertMaterial({ color: biome.carpet });
-  const goldTrimMat = new THREE.MeshLambertMaterial({ color: 0xd9a845 });
+  const goldTrimMat = new THREE.MeshStandardMaterial({ color: 0xe6b84c, metalness: 0.65, roughness: 0.3 });
+  const crateMat = new THREE.MeshLambertMaterial({ color: 0x7a512d });
+  const crateBandMat = new THREE.MeshLambertMaterial({ color: 0x473322 });
+  const obeliskMat = new THREE.MeshStandardMaterial({ color: 0x2a2730, metalness: 0.45, roughness: 0.4 });
+  const obeliskCrystalMat = new THREE.MeshBasicMaterial({ color: biome.particle || 0xffc847 });
+
   rooms.forEach((r) => {
     if (r.type === 'spawn' || r.type === 'hub' || r.type === 'boss') {
       const cw = (r.w - 4.2) * TILE_SIZE;
       const cd = (r.h - 4.2) * TILE_SIZE;
-      const border = new THREE.Mesh(new THREE.BoxGeometry(cw + 0.45, 0.04, cd + 0.45), goldTrimMat);
+      const border = new THREE.Mesh(new THREE.BoxGeometry(cw + 0.5, 0.04, cd + 0.5), goldTrimMat);
       border.position.set(r.cx * TILE_SIZE, 0.02, r.cy * TILE_SIZE);
       border.receiveShadow = true;
-      const rug = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.05, cd), carpetMat);
+      const rug = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.055, cd), carpetMat);
       rug.position.set(r.cx * TILE_SIZE, 0.03, r.cy * TILE_SIZE);
       rug.receiveShadow = true;
       group.add(border, rug);
     }
+
+    // Boss Arena: 4 Glowing Biome Rune Obelisks in corners
+    if (r.type === 'boss') {
+      const obCorners = [
+        [(r.x + 1.2) * TILE_SIZE, (r.y + 1.2) * TILE_SIZE],
+        [(r.x + r.w - 1.2) * TILE_SIZE, (r.y + 1.2) * TILE_SIZE],
+        [(r.x + 1.2) * TILE_SIZE, (r.y + r.h - 1.2) * TILE_SIZE],
+        [(r.x + r.w - 1.2) * TILE_SIZE, (r.y + r.h - 1.2) * TILE_SIZE],
+      ];
+      obCorners.forEach(([ox, oz]) => {
+        const obBase = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.4, 0.9), obeliskMat);
+        obBase.position.set(ox, 0.2, oz);
+        const spire = new THREE.Mesh(new THREE.BoxGeometry(0.54, 2.2, 0.54), obeliskMat);
+        spire.position.set(ox, 1.4, oz);
+        const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), obeliskCrystalMat);
+        gem.position.set(ox, 2.85, oz);
+        group.add(obBase, spire, gem);
+      });
+    } else if (r.type === 'secret_vault') {
+      // Secret Golden Vault: shimmering piles of gold bars & treasure blocks in corners!
+      const goldCorners = [
+        [(r.x + 1.5) * TILE_SIZE, (r.y + r.h - 1.5) * TILE_SIZE],
+        [(r.x + r.w - 1.5) * TILE_SIZE, (r.y + r.h - 1.5) * TILE_SIZE],
+        [(r.x + 1.4) * TILE_SIZE, (r.y + 1.5) * TILE_SIZE],
+        [(r.x + r.w - 1.4) * TILE_SIZE, (r.y + 1.5) * TILE_SIZE],
+      ];
+      goldCorners.forEach(([gx, gz]) => {
+        const mound = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.45, 1.1), goldTrimMat);
+        mound.position.set(gx, 0.22, gz);
+        const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.35, 0.65), goldTrimMat);
+        topBar.position.set(gx + 0.1, 0.62, gz - 0.08);
+        const ruby = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), new THREE.MeshBasicMaterial({ color: 0xff3b58 }));
+        ruby.position.set(gx - 0.12, 0.88, gz + 0.08);
+        group.add(mound, topBar, ruby);
+      });
+    } else if (r.type !== 'spawn') {
+      // Stacked wooden supply crates tucked cleanly into non-torch room corners
+      const cx = (r.x + r.w - 1.0) * TILE_SIZE;
+      const cz = (r.y + 1.0) * TILE_SIZE;
+      const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.76, 0.76), crateMat);
+      c1.position.set(cx, 0.38, cz);
+      c1.castShadow = true;
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.14, 0.8), crateBandMat);
+      c1.add(band);
+      const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.56), crateMat);
+      c2.position.set(cx - 0.12, 1.04, cz + 0.08);
+      c2.rotation.y = 0.28;
+      group.add(c1, c2);
+    }
   });
 
-  // Torches (capped dynamic point lights for smooth mobile GPU performance)
-  const baseGeo = new THREE.BoxGeometry(0.42, 0.22, 0.42);
-  const baseMat = new THREE.MeshLambertMaterial({ color: 0x3b3533 });
-  const stickGeo = new THREE.BoxGeometry(0.16, 1.0, 0.16);
-  const stickMat = new THREE.MeshLambertMaterial({ color: 0x5c3a21 });
-  const flameGeo = new THREE.BoxGeometry(0.26, 0.28, 0.26);
-  const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb338 });
-  const coreGeo = new THREE.BoxGeometry(0.14, 0.16, 0.14);
+  // Ornate Iron Braziers (replaces plain torch sticks, keeping capped dynamic lights for mobile 60fps)
+  const baseGeo = new THREE.BoxGeometry(0.58, 0.24, 0.58);
+  const baseMat = new THREE.MeshStandardMaterial({ color: 0x363130, metalness: 0.45, roughness: 0.55 });
+  const bowlGeo = new THREE.BoxGeometry(0.66, 0.26, 0.66);
+  const stickGeo = new THREE.BoxGeometry(0.24, 0.78, 0.24);
+  const flameGeo = new THREE.BoxGeometry(0.36, 0.38, 0.36);
+  const flameMat = new THREE.MeshBasicMaterial({ color: 0xff9e2c });
+  const coreGeo = new THREE.BoxGeometry(0.18, 0.24, 0.18);
   const coreMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0 });
 
   const torchFlames = [];
@@ -746,27 +844,29 @@ export function buildDungeonMesh(dungeon) {
 
   torches.forEach((t, idx) => {
     const pedestal = new THREE.Mesh(baseGeo, baseMat);
-    pedestal.position.set(t.x, 0.11, t.z);
-    const post = new THREE.Mesh(stickGeo, stickMat);
-    post.position.set(t.x, 0.6, t.z);
+    pedestal.position.set(t.x, 0.12, t.z);
+    const post = new THREE.Mesh(stickGeo, baseMat);
+    post.position.set(t.x, 0.55, t.z);
+    const bowl = new THREE.Mesh(bowlGeo, baseMat);
+    bowl.position.set(t.x, 1.0, t.z);
     const flame = new THREE.Mesh(flameGeo, flameMat);
-    flame.position.set(t.x, 1.18, t.z);
+    flame.position.set(t.x, 1.32, t.z);
     const core = new THREE.Mesh(coreGeo, coreMat);
-    core.position.set(0, 0.04, 0);
+    core.position.set(0, 0.05, 0);
     flame.add(core);
-    group.add(pedestal, post, flame);
+    group.add(pedestal, post, bowl, flame);
     torchFlames.push({ mesh: flame, phase: idx * 1.7 });
 
     if (idx % 4 === 0) {
-      const light = new THREE.PointLight(0xffa042, 3.4, 14, 1.6);
-      light.position.set(t.x, 1.65, t.z);
+      const light = new THREE.PointLight(0xffa042, 3.6, 15, 1.55);
+      light.position.set(t.x, 1.8, t.z);
       group.add(light);
-      torchLights.push({ light, base: 3.4, phase: idx * 2.1 });
+      torchLights.push({ light, base: 3.6, phase: idx * 2.1 });
     }
   });
 
   // Ambient floating dungeon motes spread across all 10 rooms
-  const moteCount = 140;
+  const moteCount = 150;
   const motePositions = new Float32Array(moteCount * 3);
   for (let i = 0; i < moteCount; i++) {
     const rm = rooms[i % rooms.length];
@@ -778,42 +878,48 @@ export function buildDungeonMesh(dungeon) {
   moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
   const moteMat = new THREE.PointsMaterial({
     color: biome.particle || 0xffd27a,
-    size: 0.18,
+    size: 0.2,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.76,
   });
   const motes = new THREE.Points(moteGeo, moteMat);
   group.add(motes);
 
-  // Exit Portal
+  // Ornate Obsidian & Gold Exit Portal
   const portalGroup = new THREE.Group();
   portalGroup.position.set(portalPos.x, 0, portalPos.z);
 
-  const frameMat = new THREE.MeshLambertMaterial({ color: 0x262130 });
-  const trimMat = new THREE.MeshLambertMaterial({ color: 0xe3b84b });
-  const leftP = new THREE.Mesh(new THREE.BoxGeometry(0.48, 2.9, 0.48), frameMat);
-  leftP.position.set(-1.15, 1.45, 0);
-  const rightP = new THREE.Mesh(new THREE.BoxGeometry(0.48, 2.9, 0.48), frameMat);
-  rightP.position.set(1.15, 1.45, 0);
-  const topP = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.48, 0.5), frameMat);
-  topP.position.set(0, 2.9, 0);
-  const crownGem = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.35, 0.58), trimMat);
-  crownGem.position.set(0, 3.15, 0);
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x241e2e, metalness: 0.45, roughness: 0.4 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xf0c24d, metalness: 0.72, roughness: 0.28 });
+  const dais = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.22, 1.4), frameMat);
+  dais.position.set(0, 0.11, 0);
+  const leftP = new THREE.Mesh(new THREE.BoxGeometry(0.54, 3.0, 0.54), frameMat);
+  leftP.position.set(-1.2, 1.5, 0);
+  const rightP = new THREE.Mesh(new THREE.BoxGeometry(0.54, 3.0, 0.54), frameMat);
+  rightP.position.set(1.2, 1.5, 0);
+  const topP = new THREE.Mesh(new THREE.BoxGeometry(3.05, 0.54, 0.58), frameMat);
+  topP.position.set(0, 3.02, 0);
+  const runeTrimL = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.2, 0.58), trimMat);
+  runeTrimL.position.set(-1.2, 1.5, 0);
+  const runeTrimR = runeTrimL.clone();
+  runeTrimR.position.x = 1.2;
+  const crownGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), new THREE.MeshBasicMaterial({ color: 0x52ff9b }));
+  crownGem.position.set(0, 3.55, 0);
 
   const portalCoreMat = new THREE.MeshBasicMaterial({
     color: 0x38e882,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.82,
     side: THREE.DoubleSide,
   });
-  const portalCore = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 2.45), portalCoreMat);
-  portalCore.position.set(0, 1.38, 0);
+  const portalCore = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 2.55), portalCoreMat);
+  portalCore.position.set(0, 1.45, 0);
   portalCore.visible = false;
 
-  const portalLight = new THREE.PointLight(0x38e882, 0, 11);
-  portalLight.position.set(0, 1.5, 0);
+  const portalLight = new THREE.PointLight(0x38e882, 0, 12);
+  portalLight.position.set(0, 1.6, 0);
 
-  portalGroup.add(leftP, rightP, topP, crownGem, portalCore, portalLight);
+  portalGroup.add(dais, leftP, rightP, topP, runeTrimL, runeTrimR, crownGem, portalCore, portalLight);
   group.add(portalGroup);
 
   return {

@@ -327,6 +327,72 @@ export function getFaceTexture(skinHex, eyeColor = '#1c1816', hairHex = '#3b2416
       ctx.fillRect(10, 7, 2, 2);
       ctx.fillStyle = '#1a2024';
       ctx.fillRect(4, 12, 8, 2);
+    } else if (style === 'boss_forge') {
+      // Molten iron furnace visor with blazing magma grill
+      ctx.fillStyle = '#1c1210';
+      ctx.fillRect(0, 0, 16, 5);
+      ctx.fillStyle = '#ff6b1a';
+      ctx.fillRect(2, 6, 5, 3);
+      ctx.fillRect(9, 6, 5, 3);
+      ctx.fillStyle = '#fff099';
+      ctx.fillRect(4, 7, 2, 1);
+      ctx.fillRect(10, 7, 2, 1);
+      ctx.fillStyle = '#ff4814';
+      ctx.fillRect(3, 11, 10, 4);
+      ctx.fillStyle = '#261816';
+      ctx.fillRect(5, 11, 1, 4);
+      ctx.fillRect(8, 11, 1, 4);
+      ctx.fillRect(11, 11, 1, 4);
+    } else if (style === 'boss_void') {
+      // Spectral obsidian skull with intense violet eyes & void runes
+      ctx.fillStyle = '#0c0814';
+      ctx.fillRect(0, 0, 16, 16);
+      ctx.fillStyle = '#261b38';
+      ctx.fillRect(2, 2, 12, 12);
+      ctx.fillStyle = '#d26bff';
+      ctx.fillRect(3, 6, 4, 3);
+      ctx.fillRect(9, 6, 4, 3);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(4, 7, 2, 1);
+      ctx.fillRect(10, 7, 2, 1);
+      ctx.fillStyle = '#8e3dff';
+      ctx.fillRect(5, 12, 6, 2);
+    } else if (style === 'boss_frost') {
+      // Ancient frozen lich skull with piercing glacial eyes
+      ctx.fillStyle = '#15324a';
+      ctx.fillRect(0, 0, 16, 4);
+      ctx.fillStyle = '#0d2233';
+      ctx.fillRect(2, 6, 4, 4);
+      ctx.fillRect(10, 6, 4, 4);
+      ctx.fillStyle = '#6beeff';
+      ctx.fillRect(3, 7, 2, 2);
+      ctx.fillRect(11, 7, 2, 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(3, 7, 1, 1);
+      ctx.fillRect(11, 7, 1, 1);
+      ctx.fillStyle = '#16354d';
+      ctx.fillRect(4, 12, 8, 3);
+      ctx.fillStyle = '#ccefff';
+      ctx.fillRect(5, 12, 1, 3);
+      ctx.fillRect(8, 12, 1, 3);
+      ctx.fillRect(10, 12, 1, 3);
+    } else if (style === 'boss_dragon') {
+      // Crimson Dragon Overlord armored snout with golden slit eyes & fangs
+      ctx.fillStyle = '#240a0e';
+      ctx.fillRect(0, 0, 16, 4);
+      ctx.fillStyle = '#ffc845';
+      ctx.fillRect(2, 5, 5, 3);
+      ctx.fillRect(9, 5, 5, 3);
+      ctx.fillStyle = '#ff2442';
+      ctx.fillRect(4, 5, 2, 3);
+      ctx.fillRect(10, 5, 2, 3);
+      ctx.fillStyle = '#1c080a';
+      ctx.fillRect(2, 11, 12, 4);
+      ctx.fillStyle = '#ff4d4d';
+      ctx.fillRect(4, 12, 8, 2);
+      ctx.fillStyle = '#fff5d6';
+      ctx.fillRect(3, 11, 2, 2);
+      ctx.fillRect(11, 11, 2, 2);
     }
   });
 
