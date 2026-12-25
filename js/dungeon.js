@@ -12,7 +12,6 @@ export function createRng(seed) {
   };
 }
 
-// Tile values: 0 = void/wall, 1 = floor, 2 = pillar/obstacle, 3 = exit portal floor
 export function generateDungeonData(seed, floor = 1) {
   const rand = createRng(seed * 7919 + floor * 101);
   const width = 44;
@@ -30,7 +29,6 @@ export function generateDungeonData(seed, floor = 1) {
     }
   };
 
-  // Fixed chain of 5 rooms forming an exciting winding adventure
   const roomSpecs = [
     { cx: 8, cy: 35, w: 8, h: 8, type: 'spawn' },
     { cx: 19, cy: 33, w: 9, h: 8, type: 'combat' },
@@ -39,7 +37,6 @@ export function generateDungeonData(seed, floor = 1) {
     { cx: 33, cy: 10, w: 12, h: 11, type: 'boss' },
   ];
 
-  // Add slight jitter so every seed feels fresh while guaranteeing clean non-overlap
   roomSpecs.forEach((spec, idx) => {
     const jx = idx === 0 || idx === 4 ? 0 : Math.floor((rand() - 0.5) * 3);
     const jy = idx === 0 || idx === 4 ? 0 : Math.floor((rand() - 0.5) * 3);
@@ -58,7 +55,6 @@ export function generateDungeonData(seed, floor = 1) {
     });
   });
 
-  // Connect rooms with wide 3-tile corridors so co-op squads don't jam
   const connect = (a, b) => {
     let x = Math.floor(a.cx);
     let y = Math.floor(a.cy);
@@ -79,7 +75,6 @@ export function generateDungeonData(seed, floor = 1) {
   connect(rooms[2], rooms[3]);
   connect(rooms[2], rooms[4]);
 
-  // Decorative tactical pillars inside combat & boss rooms
   const pillars = [];
   rooms.forEach((r) => {
     if (r.type === 'combat') {
@@ -107,16 +102,15 @@ export function generateDungeonData(seed, floor = 1) {
     }
   });
 
-  // Torch placements near room corners
   const torches = [];
   rooms.forEach((r) => {
     torches.push(
-      { x: (r.x + 0.6) * TILE_SIZE, z: (r.y + 0.6) * TILE_SIZE },
-      { x: (r.x + r.w - 0.6) * TILE_SIZE, z: (r.y + r.h - 0.6) * TILE_SIZE }
+      { x: (r.x + 0.65) * TILE_SIZE, z: (r.y + 0.65) * TILE_SIZE },
+      { x: (r.x + r.w - 0.65) * TILE_SIZE, z: (r.y + r.h - 0.65) * TILE_SIZE },
+      { x: (r.x + r.w - 0.65) * TILE_SIZE, z: (r.y + 0.65) * TILE_SIZE }
     );
   });
 
-  // Chest spawn positions
   const chests = [
     {
       id: `chest_treasure_${floor}`,
@@ -130,9 +124,14 @@ export function generateDungeonData(seed, floor = 1) {
       z: (rooms[1].y + 1.5) * TILE_SIZE,
       tier: 'common',
     },
+    {
+      id: `chest_boss_pre_${floor}`,
+      x: (rooms[2].x + 1.5) * TILE_SIZE,
+      z: (rooms[2].y + rooms[2].h - 1.5) * TILE_SIZE,
+      tier: 'common',
+    },
   ];
 
-  // Enemy wave blueprint (used by host/solo)
   const enemySpawns = [];
   const spawnCountScale = Math.min(5, Math.floor((floor - 1) * 0.7));
 
@@ -158,7 +157,6 @@ export function generateDungeonData(seed, floor = 1) {
   addRoomMobs(rooms[2], 5 + spawnCountScale, ['zombie', 'skeleton', 'boomer']);
   addRoomMobs(rooms[3], 3 + Math.floor(spawnCountScale / 2), ['skeleton', 'boomer', 'zombie']);
 
-  // Boss + 2 guards in room 4
   const bossRoom = rooms[4];
   enemySpawns.push({
     type: 'golem_boss',
@@ -194,16 +192,17 @@ export function generateDungeonData(seed, floor = 1) {
 
 export function buildDungeonMesh(dungeon) {
   const group = new THREE.Group();
-  const { width, height, grid, biome, torches, portalPos } = dungeon;
+  const { width, height, grid, biome, torches, portalPos, rooms } = dungeon;
 
-  const floorTexA = getStoneTexture(biome.floorA, 11, dungeon.floor % 3 === 1);
-  const floorTexB = getStoneTexture(biome.floorB, 23, false);
-  const wallTex = getStoneTexture(biome.wallSide, 37, dungeon.floor % 3 === 1);
-  const wallTopTex = getStoneTexture(biome.wallTop, 41, false);
+  const floorTexA = getStoneTexture(biome.floorA, 11 + dungeon.floor, biome.style);
+  const floorTexB = getStoneTexture(biome.floorB, 23 + dungeon.floor, biome.style);
+  const wallTex = getStoneTexture(biome.wallSide, 37 + dungeon.floor, biome.style);
+  const wallTopTex = getStoneTexture(biome.wallTop, 41 + dungeon.floor, biome.style);
 
   const floorGeo = new THREE.BoxGeometry(TILE_SIZE, 0.5, TILE_SIZE);
-  const wallGeo = new THREE.BoxGeometry(TILE_SIZE, 2.7, TILE_SIZE);
-  const pillarGeo = new THREE.BoxGeometry(TILE_SIZE * 0.72, 2.9, TILE_SIZE * 0.72);
+  const wallGeo = new THREE.BoxGeometry(TILE_SIZE, 2.8, TILE_SIZE);
+  const pillarGeo = new THREE.BoxGeometry(TILE_SIZE * 0.72, 3.0, TILE_SIZE * 0.72);
+  const capGeo = new THREE.BoxGeometry(TILE_SIZE * 0.88, 0.28, TILE_SIZE * 0.88);
 
   const floorMatA = new THREE.MeshLambertMaterial({ map: floorTexA });
   const floorMatB = new THREE.MeshLambertMaterial({ map: floorTexB });
@@ -216,7 +215,6 @@ export function buildDungeonMesh(dungeon) {
     new THREE.MeshLambertMaterial({ map: wallTex }),
   ];
 
-  // Count floor & border walls for InstancedMesh (huge mobile GPU win!)
   const floorCoordsA = [];
   const floorCoordsB = [];
   const wallCoords = [];
@@ -246,7 +244,6 @@ export function buildDungeonMesh(dungeon) {
   }
 
   const dummy = new THREE.Object3D();
-
   const makeInstanced = (geo, mat, coords, yPos, castShadow, receiveShadow) => {
     if (coords.length === 0) return null;
     const mesh = new THREE.InstancedMesh(geo, mat, coords.length);
@@ -266,69 +263,117 @@ export function buildDungeonMesh(dungeon) {
 
   makeInstanced(floorGeo, floorMatA, floorCoordsA, -0.25, false, true);
   makeInstanced(floorGeo, floorMatB, floorCoordsB, -0.25, false, true);
-  makeInstanced(wallGeo, wallMats, wallCoords, 1.35, true, true);
-  makeInstanced(pillarGeo, wallMats, pillarCoords, 1.45, true, true);
+  makeInstanced(wallGeo, wallMats, wallCoords, 1.4, true, true);
+  makeInstanced(pillarGeo, wallMats, pillarCoords, 1.5, true, true);
+  makeInstanced(capGeo, new THREE.MeshLambertMaterial({ map: wallTopTex }), pillarCoords, 2.95, true, true);
 
-  // Warm torches with flickering flame meshes (keep light count mobile-friendly)
-  const stickGeo = new THREE.BoxGeometry(0.16, 0.9, 0.16);
+  // Decorative woven carpets & altar rings in spawn, treasure, and boss rooms
+  const carpetMat = new THREE.MeshLambertMaterial({ color: biome.carpet });
+  const goldTrimMat = new THREE.MeshLambertMaterial({ color: 0xd9a845 });
+  rooms.forEach((r) => {
+    if (r.type === 'spawn' || r.type === 'treasure' || r.type === 'boss') {
+      const cw = (r.w - 3.2) * TILE_SIZE;
+      const cd = (r.h - 3.2) * TILE_SIZE;
+      const border = new THREE.Mesh(new THREE.BoxGeometry(cw + 0.4, 0.04, cd + 0.4), goldTrimMat);
+      border.position.set(r.cx * TILE_SIZE, 0.02, r.cy * TILE_SIZE);
+      border.receiveShadow = true;
+      const rug = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.05, cd), carpetMat);
+      rug.position.set(r.cx * TILE_SIZE, 0.03, r.cy * TILE_SIZE);
+      rug.receiveShadow = true;
+      group.add(border, rug);
+    }
+  });
+
+  // Torches with brazier base and flickering flame cubes
+  const baseGeo = new THREE.BoxGeometry(0.42, 0.22, 0.42);
+  const baseMat = new THREE.MeshLambertMaterial({ color: 0x3b3533 });
+  const stickGeo = new THREE.BoxGeometry(0.16, 1.0, 0.16);
   const stickMat = new THREE.MeshLambertMaterial({ color: 0x5c3a21 });
-  const flameGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
-  const flameMat = new THREE.MeshBasicMaterial({ color: 0xffae33 });
+  const flameGeo = new THREE.BoxGeometry(0.26, 0.28, 0.26);
+  const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb338 });
+  const coreGeo = new THREE.BoxGeometry(0.14, 0.16, 0.14);
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0 });
 
   const torchFlames = [];
   const torchLights = [];
 
   torches.forEach((t, idx) => {
+    const pedestal = new THREE.Mesh(baseGeo, baseMat);
+    pedestal.position.set(t.x, 0.11, t.z);
     const post = new THREE.Mesh(stickGeo, stickMat);
-    post.position.set(t.x, 0.45, t.z);
-    group.add(post);
-
+    post.position.set(t.x, 0.6, t.z);
     const flame = new THREE.Mesh(flameGeo, flameMat);
-    flame.position.set(t.x, 1.0, t.z);
-    group.add(flame);
+    flame.position.set(t.x, 1.18, t.z);
+    const core = new THREE.Mesh(coreGeo, coreMat);
+    core.position.set(0, 0.04, 0);
+    flame.add(core);
+    group.add(pedestal, post, flame);
     torchFlames.push({ mesh: flame, phase: idx * 1.7 });
 
-    // Only attach dynamic point lights to alternate torches to keep 60fps on mobile
-    if (idx % 2 === 0) {
-      const light = new THREE.PointLight(0xff9b38, 3.2, 11, 1.7);
-      light.position.set(t.x, 1.4, t.z);
+    if (idx % 3 === 0) {
+      const light = new THREE.PointLight(0xffa042, 3.6, 13, 1.6);
+      light.position.set(t.x, 1.65, t.z);
       group.add(light);
-      torchLights.push({ light, base: 3.2, phase: idx * 2.1 });
+      torchLights.push({ light, base: 3.6, phase: idx * 2.1 });
     }
   });
 
-  // Exit Portal (activates after boss defeat)
+  // Floating ambient dungeon motes (embers / spores / snow)
+  const moteCount = 90;
+  const motePositions = new Float32Array(moteCount * 3);
+  for (let i = 0; i < moteCount; i++) {
+    const rm = rooms[i % rooms.length];
+    motePositions[i * 3] = (rm.x + Math.random() * rm.w) * TILE_SIZE;
+    motePositions[i * 3 + 1] = 0.5 + Math.random() * 3.8;
+    motePositions[i * 3 + 2] = (rm.y + Math.random() * rm.h) * TILE_SIZE;
+  }
+  const moteGeo = new THREE.BufferGeometry();
+  moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
+  const moteMat = new THREE.PointsMaterial({
+    color: biome.particle || 0xffd27a,
+    size: 0.16,
+    transparent: true,
+    opacity: 0.72,
+  });
+  const motes = new THREE.Points(moteGeo, moteMat);
+  group.add(motes);
+
+  // Exit Portal
   const portalGroup = new THREE.Group();
   portalGroup.position.set(portalPos.x, 0, portalPos.z);
 
-  const frameMat = new THREE.MeshLambertMaterial({ color: 0x2a2533 });
-  const leftP = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.8, 0.45), frameMat);
-  leftP.position.set(-1.1, 1.4, 0);
-  const rightP = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.8, 0.45), frameMat);
-  rightP.position.set(1.1, 1.4, 0);
-  const topP = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.45, 0.45), frameMat);
-  topP.position.set(0, 2.8, 0);
+  const frameMat = new THREE.MeshLambertMaterial({ color: 0x262130 });
+  const trimMat = new THREE.MeshLambertMaterial({ color: 0xe3b84b });
+  const leftP = new THREE.Mesh(new THREE.BoxGeometry(0.48, 2.9, 0.48), frameMat);
+  leftP.position.set(-1.15, 1.45, 0);
+  const rightP = new THREE.Mesh(new THREE.BoxGeometry(0.48, 2.9, 0.48), frameMat);
+  rightP.position.set(1.15, 1.45, 0);
+  const topP = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.48, 0.5), frameMat);
+  topP.position.set(0, 2.9, 0);
+  const crownGem = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.35, 0.58), trimMat);
+  crownGem.position.set(0, 3.15, 0);
 
   const portalCoreMat = new THREE.MeshBasicMaterial({
-    color: 0x38d67a,
+    color: 0x38e882,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.78,
     side: THREE.DoubleSide,
   });
-  const portalCore = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 2.4), portalCoreMat);
-  portalCore.position.set(0, 1.35, 0);
+  const portalCore = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 2.45), portalCoreMat);
+  portalCore.position.set(0, 1.38, 0);
   portalCore.visible = false;
 
-  const portalLight = new THREE.PointLight(0x38d67a, 0, 10);
+  const portalLight = new THREE.PointLight(0x38e882, 0, 11);
   portalLight.position.set(0, 1.5, 0);
 
-  portalGroup.add(leftP, rightP, topP, portalCore, portalLight);
+  portalGroup.add(leftP, rightP, topP, crownGem, portalCore, portalLight);
   group.add(portalGroup);
 
   return {
     group,
     torchFlames,
     torchLights,
+    motes,
     portalCore,
     portalLight,
   };
@@ -351,12 +396,8 @@ export function isWalkable(dungeon, wx, wz, radius = 0.42) {
 }
 
 export function moveWithSlide(dungeon, pos, dx, dz, radius = 0.42) {
-  let nx = pos.x + dx;
-  let nz = pos.z + dz;
-  if (isWalkable(dungeon, nx, pos.z, radius)) {
-    pos.x = nx;
-  }
-  if (isWalkable(dungeon, pos.x, nz, radius)) {
-    pos.z = nz;
-  }
+  const nx = pos.x + dx;
+  const nz = pos.z + dz;
+  if (isWalkable(dungeon, nx, pos.z, radius)) pos.x = nx;
+  if (isWalkable(dungeon, pos.x, nz, radius)) pos.z = nz;
 }

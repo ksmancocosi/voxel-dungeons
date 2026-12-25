@@ -1,4 +1,4 @@
-// Unified dual-stick touch (mobile S24 Ultra) + keyboard/mouse controls
+// Unified dual-stick touch (mobile S24 Ultra) + keyboard controls (v2 with 3 artifacts & consumable hotkeys)
 
 export class InputController {
   constructor(handlers) {
@@ -38,6 +38,12 @@ export class InputController {
         this.handlers.onArtifact?.(0);
       } else if (k === 'Digit2' || k === 'KeyR') {
         this.handlers.onArtifact?.(1);
+      } else if (k === 'Digit3' || k === 'KeyT') {
+        this.handlers.onArtifact?.(2);
+      } else if (k === 'KeyF') {
+        this.handlers.onUseItem?.();
+      } else if (k === 'KeyC') {
+        this.handlers.onCycleItem?.();
       } else if (k === 'KeyI' || k === 'Tab') {
         e.preventDefault();
         this.handlers.onToggleBag?.();
@@ -125,30 +131,15 @@ export class InputController {
       el.addEventListener('pointerleave', release);
     };
 
-    bindActionBtn(
-      'btn-attack',
-      () => {
-        this.attackHeld = true;
-        this.handlers.onAttack?.();
-      },
-      () => {
-        this.attackHeld = false;
-      }
-    );
-    bindActionBtn(
-      'btn-bow',
-      () => {
-        this.bowHeld = true;
-        this.handlers.onBow?.();
-      },
-      () => {
-        this.bowHeld = false;
-      }
-    );
+    bindActionBtn('btn-attack', () => { this.attackHeld = true; this.handlers.onAttack?.(); }, () => { this.attackHeld = false; });
+    bindActionBtn('btn-bow', () => { this.bowHeld = true; this.handlers.onBow?.(); }, () => { this.bowHeld = false; });
     bindActionBtn('btn-roll', () => this.handlers.onRoll?.());
     bindActionBtn('btn-potion', () => this.handlers.onPotion?.());
     bindActionBtn('btn-art-0', () => this.handlers.onArtifact?.(0));
     bindActionBtn('btn-art-1', () => this.handlers.onArtifact?.(1));
+    bindActionBtn('btn-art-2', () => this.handlers.onArtifact?.(2));
+    bindActionBtn('btn-item', () => this.handlers.onUseItem?.());
+    bindActionBtn('btn-item-cycle', () => this.handlers.onCycleItem?.());
   }
 
   _resetJoystick() {
@@ -161,7 +152,6 @@ export class InputController {
     if (knob) knob.style.transform = 'translate(0px, 0px)';
   }
 
-  // Returns screen-space movement vector converted to isometric 45-degree world XZ direction
   getWorldMoveVector() {
     let sx = this.joyVec.x;
     let sy = this.joyVec.y;
@@ -182,10 +172,7 @@ export class InputController {
     const mag = Math.hypot(sx, sy);
     if (mag < 0.08) return { x: 0, z: 0, mag: 0 };
 
-    // Camera looks from (+1, +1.3, +1) toward (0,0,0), so screen-right = (+1, -1) and screen-down = (+1, +1)
     const inv = Math.SQRT1_2;
-    const wx = (sx + sy) * inv;
-    const wz = (-sx + sy) * inv;
-    return { x: wx, z: wz, mag: Math.min(1, mag) };
+    return { x: (sx + sy) * inv, z: (-sx + sy) * inv, mag: Math.min(1, mag) };
   }
 }

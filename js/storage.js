@@ -1,4 +1,12 @@
-import { ARTIFACTS, ENCHANTMENTS, GAME_VERSION, ITEM_TEMPLATES, RARITIES } from './config.js';
+import {
+  ARTIFACTS,
+  CONSUMABLES,
+  ENCHANTMENTS,
+  EQUIP_SLOTS,
+  GAME_VERSION,
+  ITEM_TEMPLATES,
+  RARITIES,
+} from './config.js';
 
 const STORAGE_KEY = 'voxel_dungeons_save_v1';
 const SAVE_PREFIX = 'VD1.';
@@ -7,7 +15,6 @@ function uid() {
   return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-// Simple deterministic FNV-1a checksum to catch truncated/corrupted save codes
 function fnv1aHex(str) {
   let hash = 0x811c9dc5;
   for (let i = 0; i < str.length; i++) {
@@ -44,7 +51,7 @@ export function rollEnchantmentsForSlot(slot, count = 2) {
   const shuffled = [...pool].sort(() => Math.random() - 0.5);
   return shuffled.slice(0, Math.min(count, shuffled.length)).map((e) => ({
     id: e.id,
-    tier: 0, // 0 = unlocked slot, 1..3 = upgraded
+    tier: 0,
   }));
 }
 
@@ -55,8 +62,8 @@ export function generateItem(slot, floor = 1, forcedRarity = null) {
   let rarity = forcedRarity;
   if (!rarity) {
     const r = Math.random();
-    const uniqueChance = Math.min(0.28, 0.08 + floor * 0.025);
-    const rareChance = Math.min(0.45, 0.28 + floor * 0.03);
+    const uniqueChance = Math.min(0.3, 0.09 + floor * 0.025);
+    const rareChance = Math.min(0.46, 0.28 + floor * 0.03);
     if (r < uniqueChance) rarity = 'unique';
     else if (r < uniqueChance + rareChance) rarity = 'rare';
     else rarity = 'common';
@@ -65,7 +72,7 @@ export function generateItem(slot, floor = 1, forcedRarity = null) {
   const rarityOrder = { common: 0, rare: 1, unique: 2 };
   const eligible = list.filter((t) => rarityOrder[t.minRarity] <= rarityOrder[rarity]);
   const preferred = eligible.filter((t) => t.minRarity === rarity);
-  const pool = preferred.length > 0 && Math.random() < 0.7 ? preferred : eligible;
+  const pool = preferred.length > 0 && Math.random() < 0.72 ? preferred : eligible;
   const tmpl = pool[Math.floor(Math.random() * pool.length)] || list[0];
 
   const basePower = 10 + (floor - 1) * 7 + Math.floor(Math.random() * 5);
@@ -105,6 +112,15 @@ export function createStarterSave(playerName = '方塊勇者') {
     power: 11,
     enchants: [{ id: 'multishot', tier: 0 }],
   };
+  const starterHelmet = {
+    id: 'starter_helmet',
+    slot: 'helmet',
+    templateId: 'leather_cap',
+    name: '探險皮帽',
+    rarity: 'common',
+    power: 11,
+    enchants: [{ id: 'wisdom', tier: 0 }],
+  };
   const starterArmor = {
     id: 'starter_armor',
     slot: 'armor',
@@ -114,6 +130,24 @@ export function createStarterSave(playerName = '方塊勇者') {
     power: 12,
     enchants: [{ id: 'protection', tier: 0 }],
   };
+  const starterOffhand = {
+    id: 'starter_offhand',
+    slot: 'offhand',
+    templateId: 'oak_buckler',
+    name: '橡木圓盾',
+    rarity: 'common',
+    power: 11,
+    enchants: [{ id: 'bulwark', tier: 0 }],
+  };
+  const starterRing = {
+    id: 'starter_ring',
+    slot: 'ring',
+    templateId: 'copper_band',
+    name: '旅者銅戒',
+    rarity: 'common',
+    power: 10,
+    enchants: [{ id: 'fortune', tier: 0 }],
+  };
 
   return {
     version: GAME_VERSION,
@@ -121,22 +155,38 @@ export function createStarterSave(playerName = '方塊勇者') {
     colorIdx: 0,
     level: 1,
     xp: 0,
-    emeralds: 25,
-    enchantPoints: 2,
+    emeralds: 45,
+    enchantPoints: 3,
     highestFloor: 1,
     totalKills: 0,
     equipped: {
       weapon: starterSword.id,
       bow: starterBow.id,
+      helmet: starterHelmet.id,
       armor: starterArmor.id,
-      artifacts: ['totem', 'shockwave'],
+      offhand: starterOffhand.id,
+      ring: starterRing.id,
+      artifacts: ['totem', 'shockwave', 'frost_nova'],
+      activeConsumable: 'bomb',
     },
-    inventory: [starterSword, starterBow, starterArmor],
+    consumables: {
+      bomb: 3,
+      steak: 2,
+      scroll_thunder: 1,
+      iron_elixir: 1,
+    },
+    story: {
+      seenIntros: [],
+      seenBosses: [],
+      clearedChapters: [],
+    },
+    inventory: [starterSword, starterBow, starterHelmet, starterArmor, starterOffhand, starterRing],
     muted: false,
     updatedAt: Date.now(),
   };
 }
 
+// Seamlessly upgrades v1 saves to v2 without losing any old gear or emeralds
 export function migrateSave(raw) {
   const base = createStarterSave();
   if (!raw || typeof raw !== 'object') return base;
@@ -150,19 +200,19 @@ export function migrateSave(raw) {
     level: Math.max(1, Math.min(99, Math.floor(Number(raw.level) || 1))),
     xp: Math.max(0, Math.floor(Number(raw.xp) || 0)),
     emeralds: Math.max(0, Math.min(999999, Math.floor(Number(raw.emeralds) || 0))),
-    enchantPoints: Math.max(0, Math.min(200, Math.floor(Number(raw.enchantPoints) || 0))),
+    enchantPoints: Math.max(0, Math.min(250, Math.floor(Number(raw.enchantPoints) || 0))),
     highestFloor: Math.max(1, Math.min(99, Math.floor(Number(raw.highestFloor) || 1))),
     totalKills: Math.max(0, Math.floor(Number(raw.totalKills) || 0)),
     muted: Boolean(raw.muted),
     updatedAt: Date.now(),
   };
 
-  // Validate inventory items
-  const validSlots = new Set(['weapon', 'bow', 'armor']);
+  // Validate inventory items across all 6 slots
+  const validSlots = new Set(EQUIP_SLOTS);
   const validItems = Array.isArray(raw.inventory)
     ? raw.inventory
         .filter((it) => it && validSlots.has(it.slot) && typeof it.id === 'string')
-        .slice(0, 48)
+        .slice(0, 72)
         .map((it) => {
           const tmpl = getTemplate(it.slot, it.templateId);
           const rarity = RARITIES[it.rarity] ? it.rarity : 'common';
@@ -181,7 +231,7 @@ export function migrateSave(raw) {
             templateId: tmpl.templateId,
             name: typeof it.name === 'string' ? it.name.slice(0, 20) : tmpl.name,
             rarity,
-            power: Math.max(1, Math.min(500, Math.floor(Number(it.power) || 10))),
+            power: Math.max(1, Math.min(600, Math.floor(Number(it.power) || 10))),
             enchants,
           };
         })
@@ -189,35 +239,56 @@ export function migrateSave(raw) {
 
   merged.inventory = validItems.length > 0 ? validItems : base.inventory;
 
-  // Ensure each slot has at least one item equipped
   const eq = { ...(raw.equipped || {}) };
-  ['weapon', 'bow', 'armor'].forEach((slot) => {
+  EQUIP_SLOTS.forEach((slot) => {
     const found = merged.inventory.find((i) => i.id === eq[slot] && i.slot === slot);
     if (!found) {
       const fallback = merged.inventory.find((i) => i.slot === slot);
       if (fallback) {
         eq[slot] = fallback.id;
       } else {
-        const fresh = generateItem(slot, 1, 'common');
+        const starterMatch = base.inventory.find((i) => i.slot === slot);
+        const fresh = starterMatch ? { ...starterMatch } : generateItem(slot, 1, 'common');
         merged.inventory.push(fresh);
         eq[slot] = fresh.id;
       }
     }
   });
 
+  // Expand to 3 artifact slots while preserving old 2
+  const defaultArts = ['totem', 'shockwave', 'frost_nova'];
   const arts = Array.isArray(eq.artifacts)
-    ? eq.artifacts.filter((a) => ARTIFACTS[a]).slice(0, 2)
-    : ['totem', 'shockwave'];
-  while (arts.length < 2) {
-    arts.push(arts.includes('totem') ? 'shockwave' : 'totem');
+    ? eq.artifacts.filter((a) => ARTIFACTS[a]).slice(0, 3)
+    : [...defaultArts];
+  for (const fallbackArt of defaultArts) {
+    if (arts.length >= 3) break;
+    if (!arts.includes(fallbackArt)) arts.push(fallbackArt);
   }
   eq.artifacts = arts;
+  eq.activeConsumable = CONSUMABLES[eq.activeConsumable] ? eq.activeConsumable : 'bomb';
   merged.equipped = eq;
+
+  // Consumables bag
+  const cons = { ...base.consumables };
+  if (raw.consumables && typeof raw.consumables === 'object') {
+    Object.keys(CONSUMABLES).forEach((cid) => {
+      const val = Number(raw.consumables[cid]);
+      if (Number.isFinite(val)) cons[cid] = Math.max(0, Math.min(99, Math.floor(val)));
+    });
+  }
+  merged.consumables = cons;
+
+  // Story progress
+  const st = raw.story && typeof raw.story === 'object' ? raw.story : {};
+  merged.story = {
+    seenIntros: Array.isArray(st.seenIntros) ? st.seenIntros.slice(0, 50) : [],
+    seenBosses: Array.isArray(st.seenBosses) ? st.seenBosses.slice(0, 50) : [],
+    clearedChapters: Array.isArray(st.clearedChapters) ? st.clearedChapters.slice(0, 50) : [],
+  };
 
   return merged;
 }
 
-// Method 1: Local browser automatic save
 export function loadLocalSave() {
   try {
     const text = localStorage.getItem(STORAGE_KEY);
@@ -238,7 +309,6 @@ export function writeLocalSave(save) {
   }
 }
 
-// Method 2: Portable Save Code with checksum
 export function exportSaveCode(save) {
   const payload = JSON.stringify(migrateSave(save));
   const encoded = encodeUtf8Base64(payload);
@@ -251,12 +321,9 @@ export function importSaveCode(codeStr) {
     throw new Error('存檔碼格式不正確');
   }
   const trimmed = codeStr.trim();
-
-  // Also support raw JSON paste for flexibility
   if (trimmed.startsWith('{')) {
     return migrateSave(JSON.parse(trimmed));
   }
-
   if (!trimmed.startsWith(SAVE_PREFIX)) {
     throw new Error('無效的存檔碼開頭（需為 VD1. 開頭或 JSON 檔）');
   }
@@ -290,30 +357,68 @@ export function getEnchantValue(item, enchantId) {
   return ENCHANTMENTS[enchantId]?.values[found.tier - 1] || 0;
 }
 
-// Compute effective combat stats (also clamped for P2P host sanity check)
 export function computePlayerStats(save, clampForCoop = false) {
   const weapon = getEquippedItem(save, 'weapon');
   const bow = getEquippedItem(save, 'bow');
+  const helmet = getEquippedItem(save, 'helmet');
   const armor = getEquippedItem(save, 'armor');
+  const offhand = getEquippedItem(save, 'offhand');
+  const ring = getEquippedItem(save, 'ring');
 
   const wTmpl = getTemplate('weapon', weapon?.templateId);
   const bTmpl = getTemplate('bow', bow?.templateId);
+  const hTmpl = getTemplate('helmet', helmet?.templateId);
   const aTmpl = getTemplate('armor', armor?.templateId);
+  const oTmpl = getTemplate('offhand', offhand?.templateId);
+  const rTmpl = getTemplate('ring', ring?.templateId);
 
-  const wPower = clampForCoop ? Math.min(260, weapon?.power || 12) : weapon?.power || 12;
-  const bPower = clampForCoop ? Math.min(260, bow?.power || 11) : bow?.power || 11;
-  const aPower = clampForCoop ? Math.min(260, armor?.power || 12) : armor?.power || 12;
+  const clampP = (p, fb) => (clampForCoop ? Math.min(280, p || fb) : p || fb);
+  const wP = clampP(weapon?.power, 12);
+  const bP = clampP(bow?.power, 11);
+  const hP = clampP(helmet?.power, 11);
+  const aP = clampP(armor?.power, 12);
+  const oP = clampP(offhand?.power, 11);
+  const rP = clampP(ring?.power, 10);
   const level = clampForCoop ? Math.min(60, save.level || 1) : save.level || 1;
 
   const sharpBonus = getEnchantValue(weapon, 'sharpness');
   const ricochetBonus = getEnchantValue(bow, 'ricochet');
   const protBonus = getEnchantValue(armor, 'protection');
+  const wisdomBonus = getEnchantValue(helmet, 'wisdom');
+  const focusBonus = getEnchantValue(helmet, 'focus');
+  const bulwarkBonus = getEnchantValue(offhand, 'bulwark');
+  const surgeBonus = getEnchantValue(offhand, 'spellsurge');
+  const fortuneBonus = getEnchantValue(ring, 'fortune');
+  const ferocityBonus = getEnchantValue(ring, 'ferocity');
 
-  const meleeDamage = Math.round((wTmpl.baseDamage + wPower * 1.15 + level * 1.4) * (1 + sharpBonus));
-  const bowDamage = Math.round((bTmpl.baseDamage + bPower * 0.95 + level * 1.1) * (1 + ricochetBonus));
-  const maxHp = Math.round(aTmpl.baseHp + aPower * 4.2 + level * 8);
-  const damageReduction = Math.min(0.62, (aTmpl.damageReduction || 0) + protBonus);
-  const moveSpeed = 6.2 * (1 + (aTmpl.moveBonus || 0));
+  const globalDmgMult = 1 + (oTmpl.damageBonus || 0) + (rTmpl.damageBonus || 0) + surgeBonus;
+  const meleeDamage = Math.round((wTmpl.baseDamage + wP * 1.18 + level * 1.5) * (1 + sharpBonus) * globalDmgMult);
+  const bowDamage = Math.round((bTmpl.baseDamage + bP * 0.98 + level * 1.15) * (1 + ricochetBonus) * globalDmgMult);
+
+  const rawHp =
+    aTmpl.baseHp +
+    (hTmpl.baseHp || 24) +
+    (oTmpl.baseHp || 20) +
+    (rTmpl.baseHp || 16) +
+    (aP * 3.8 + hP * 1.4 + oP * 1.2 + rP * 0.8) +
+    level * 9;
+  const maxHp = Math.round(rawHp * (1 + wisdomBonus));
+
+  const damageReduction = Math.min(
+    0.7,
+    (aTmpl.damageReduction || 0) +
+      (hTmpl.damageReduction || 0) +
+      (oTmpl.damageReduction || 0) +
+      protBonus +
+      bulwarkBonus
+  );
+
+  const moveSpeed = 6.35 * (1 + (aTmpl.moveBonus || 0) + (rTmpl.moveBonus || 0));
+  const cdr = Math.min(0.48, (hTmpl.cdr || 0) + (oTmpl.cdr || 0) + focusBonus);
+  const critChance = Math.min(
+    0.65,
+    getEnchantValue(weapon, 'crit') + (hTmpl.critBonus || 0) + (rTmpl.critBonus || 0) + ferocityBonus
+  );
 
   return {
     meleeDamage,
@@ -321,20 +426,26 @@ export function computePlayerStats(save, clampForCoop = false) {
     maxHp,
     damageReduction,
     moveSpeed,
+    cdr,
+    emeraldBonus: (rTmpl.emeraldBonus || 0) + fortuneBonus,
     attackSpeed: wTmpl.attackSpeed || 1.0,
-    attackRange: wTmpl.range || 2.5,
-    attackArc: wTmpl.arc || 1.4,
-    bowCooldown: bTmpl.cooldown || 0.48,
-    bowSpeed: bTmpl.speed || 22,
+    attackRange: wTmpl.range || 2.55,
+    attackArc: wTmpl.arc || 1.45,
+    bowCooldown: bTmpl.cooldown || 0.46,
+    bowSpeed: bTmpl.speed || 24,
     leech: getEnchantValue(weapon, 'leech'),
-    critChance: getEnchantValue(weapon, 'crit'),
+    critChance,
     lightningMult: getEnchantValue(weapon, 'lightning'),
     multishotChance: getEnchantValue(bow, 'multishot'),
     swiftfootBonus: getEnchantValue(armor, 'swiftfoot'),
     thornsRatio: getEnchantValue(armor, 'thorns'),
     weaponTemplateId: wTmpl.templateId,
-    armorColor: aTmpl.color,
-    powerScore: Math.round((wPower + bPower + aPower) / 3),
+    weaponRarity: weapon?.rarity || 'common',
+    bowTemplateId: bTmpl.templateId,
+    helmetTemplateId: hTmpl.templateId,
+    armorTemplateId: aTmpl.templateId,
+    offhandTemplateId: oTmpl.templateId,
+    powerScore: Math.round((wP + bP + hP + aP + oP + rP) / 6),
   };
 }
 
@@ -345,7 +456,11 @@ export function buildPublicProfile(save) {
     colorIdx: save.colorIdx,
     level: Math.min(60, save.level),
     weaponTemplateId: stats.weaponTemplateId,
-    armorColor: stats.armorColor,
+    weaponRarity: stats.weaponRarity,
+    bowTemplateId: stats.bowTemplateId,
+    helmetTemplateId: stats.helmetTemplateId,
+    armorTemplateId: stats.armorTemplateId,
+    offhandTemplateId: stats.offhandTemplateId,
     artifacts: save.equipped.artifacts,
     stats,
   };
@@ -392,4 +507,31 @@ export function salvageItem(save, itemId) {
   save.enchantPoints += pointRefund;
   writeLocalSave(save);
   return { ok: true, emeraldGain, pointRefund };
+}
+
+export function buyConsumable(save, consumableId) {
+  const def = CONSUMABLES[consumableId];
+  if (!def) return { ok: false, reason: '無效道具' };
+  if (save.emeralds < def.price) return { ok: false, reason: `需要 ${def.price} 綠寶石` };
+  save.emeralds -= def.price;
+  save.consumables[consumableId] = Math.min(99, (save.consumables[consumableId] || 0) + 1);
+  writeLocalSave(save);
+  return { ok: true, def };
+}
+
+export function buyMysteryBox(save, floor = 1) {
+  const price = Math.round(38 + floor * 10);
+  if (save.emeralds < price) return { ok: false, reason: `需要 ${price} 綠寶石` };
+  save.emeralds -= price;
+  const slot = EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)];
+  const r = Math.random();
+  const forced = r < 0.34 ? 'unique' : 'rare';
+  const item = generateItem(slot, Math.max(floor, save.highestFloor), forced);
+  save.inventory.push(item);
+  if (save.inventory.length > 72) {
+    const dropIdx = save.inventory.findIndex((i) => save.equipped[i.slot] !== i.id);
+    if (dropIdx >= 0) save.inventory.splice(dropIdx, 1);
+  }
+  writeLocalSave(save);
+  return { ok: true, item, price };
 }

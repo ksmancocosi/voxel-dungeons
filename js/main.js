@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARTIFACTS, ENEMY_TYPES, RARITIES } from './config.js';
+import { ARTIFACTS, CONSUMABLES, ENEMY_TYPES, EQUIP_SLOTS, RARITIES } from './config.js';
 import { sfx } from './audio.js';
 import {
   buildPublicProfile,
@@ -10,8 +10,10 @@ import {
   writeLocalSave,
   xpNeededForLevel,
 } from './storage.js';
+import { getStoryForFloor } from './story.js';
 import { buildDungeonMesh, generateDungeonData, moveWithSlide } from './dungeon.js';
 import {
+  buildAfterimageMesh,
   buildChestMesh,
   buildEnemyMesh,
   buildLootDropMesh,
@@ -22,6 +24,12 @@ import {
 import { InputController } from './controls.js';
 import { CoopNetwork } from './network.js';
 import { UIManager } from './ui.js';
+
+function lerpAngle(current, target, t) {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * Math.min(1, t);
+}
 
 class VoxelDungeonsGame {
   constructor() {
@@ -35,19 +43,21 @@ class VoxelDungeonsGame {
     this.runEmeralds = 0;
     this.portalOpen = false;
     this.floorCleared = false;
+    this.bossIntroPlayed = false;
     this.elapsed = 0;
+    this.hitStopTimer = 0;
 
-    // World entities
     this.dungeon = null;
     this.dungeonVisuals = null;
     this.worldGroup = new THREE.Group();
 
-    this.players = new Map(); // id -> player runtime object
-    this.enemies = new Map(); // id -> enemy runtime object
-    this.chests = new Map(); // id -> chest runtime object
-    this.drops = new Map(); // id -> loot drop runtime object
+    this.players = new Map();
+    this.enemies = new Map();
+    this.chests = new Map();
+    this.drops = new Map();
     this.projectiles = [];
     this.vfx = [];
+    this.particles = [];
     this.totems = [];
 
     this.nextEntityId = 1;
@@ -59,10 +69,8 @@ class VoxelDungeonsGame {
     this._initNetwork();
     this._initControls();
 
-    // Load initial background dungeon immediately so title screen has a living 3D backdrop
     this._loadFloor(this.floor, this.seed);
 
-    // Detect invite link ?room=XXXX
     const urlParams = new URLSearchParams(window.location.search);
     const inviteRoom = (urlParams.get('room') || '').replace(/\D/g, '').slice(0, 4);
     this.ui.syncTitleProfile(this.save, inviteRoom);
@@ -78,19 +86,24 @@ class VoxelDungeonsGame {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.16;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x161916);
-    this.scene.fog = new THREE.FogExp2(0x161916, 0.022);
+    this.scene.background = new THREE.Color(0x181c18);
+    this.scene.fog = new THREE.FogExp2(0x181c18, 0.02);
 
-    this.camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.5, 110);
-    this.camOffset = new THREE.Vector3(12.5, 16.5, 12.5);
+    this.camera = new THREE.PerspectiveCamera(39, window.innerWidth / window.innerHeight, 0.5, 115);
+    this.camOffset = new THREE.Vector3(12.2, 16.0, 12.2);
     this.camTarget = new THREE.Vector3();
 
-    this.ambientLight = new THREE.AmbientLight(0xc2d0c2, 1.35);
+    this.hemiLight = new THREE.HemisphereLight(0xd8e8d8, 0x3b3026, 0.95);
+    this.scene.add(this.hemiLight);
+
+    this.ambientLight = new THREE.AmbientLight(0xc8d6c8, 0.75);
     this.scene.add(this.ambientLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe5c2, 1.75);
+    this.sunLight = new THREE.DirectionalLight(0xffe6c4, 1.75);
     this.sunLight.position.set(16, 26, 12);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
@@ -104,8 +117,7 @@ class VoxelDungeonsGame {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Warm lantern following the local hero so dungeon floors and mobs pop on phone screens
-    this.heroLantern = new THREE.PointLight(0xffcb80, 3.8, 16, 1.4);
+    this.heroLantern = new THREE.PointLight(0xffcf87, 4.2, 17, 1.35);
     this.heroLantern.position.set(0, 3.2, 0);
     this.scene.add(this.heroLantern);
 
@@ -121,10 +133,11 @@ class VoxelDungeonsGame {
   _initUI() {
     this.ui = new UIManager({
       getSave: () => this.save,
+      getFloor: () => this.floor,
       onStartSolo: () => {
         this.started = true;
         sfx.init();
-        this.ui.toast(`進入第 ${this.floor} 層 · ${this.dungeon.biome.name}`, 'good');
+        this._triggerFloorIntroStory(this.floor);
       },
       onUpdateProfile: (name, colorIdx) => {
         this.save.name = (name || '').trim().slice(0, 14) || '方塊勇者';
@@ -144,6 +157,7 @@ class VoxelDungeonsGame {
           me.stats = st;
           me.maxHp = st.maxHp;
           me.hp = st.maxHp;
+          this._syncSquadUI();
         }
       },
       onEquipmentChanged: () => {
@@ -155,6 +169,7 @@ class VoxelDungeonsGame {
           me.stats = st;
           me.maxHp = st.maxHp;
           me.hp = Math.min(me.maxHp, Math.max(1, prevRatio * me.maxHp));
+          this._syncSquadUI();
           if (this.net.mode === 'client') {
             this.net.sendToHost({ type: 'profile_update', profile: buildPublicProfile(this.save) });
           }
@@ -172,7 +187,6 @@ class VoxelDungeonsGame {
           const code = await this.net.hostRoom(buildPublicProfile(this.save));
           this.started = true;
           this.ui.hideTitle();
-          // Re-key local player under real peer id
           const old = this.getLocalPlayer();
           if (old && old.id !== this.net.myPeerId) {
             this.players.delete(old.id);
@@ -199,7 +213,6 @@ class VoxelDungeonsGame {
       },
       onLeaveRoom: () => {
         this.net.disconnect(true);
-        // Keep only local player and rebuild fresh solo floor
         for (const [pid, pl] of this.players.entries()) {
           if (!pl.isLocal) {
             this.worldGroup.remove(pl.visual.root);
@@ -222,9 +235,7 @@ class VoxelDungeonsGame {
   _initNetwork() {
     this.net = new CoopNetwork({
       onStatusChange: () => this._syncSquadUI(),
-      onPeerConnected: () => {
-        this.ui.toast('有新勇者正在連入房間...');
-      },
+      onPeerConnected: () => this.ui.toast('有新勇者正在連入房間...'),
       onPeerDisconnected: (peerId) => {
         const pl = this.players.get(peerId);
         if (pl) {
@@ -264,12 +275,36 @@ class VoxelDungeonsGame {
       onRoll: () => this._triggerLocalAction('roll'),
       onPotion: () => this._triggerLocalAction('potion'),
       onArtifact: (slotIdx) => this._triggerLocalAction('artifact', { slotIdx }),
+      onUseItem: () => this._triggerLocalAction('consumable'),
+      onCycleItem: () => this._cycleActiveConsumable(),
       onToggleBag: () => {
         if (!this.started) return;
         if (this.ui.el.dlgBag.open) this.ui.el.dlgBag.close();
         else this.ui.openBag();
       },
     });
+  }
+
+  _cycleActiveConsumable() {
+    if (!this.started) return;
+    sfx.click();
+    const ids = Object.keys(CONSUMABLES);
+    const cur = ids.indexOf(this.save.equipped.activeConsumable);
+    const next = ids[(cur + 1) % ids.length];
+    this.save.equipped.activeConsumable = next;
+    writeLocalSave(this.save);
+    this.ui.toast(`切換道具：${CONSUMABLES[next].icon} ${CONSUMABLES[next].name}`);
+  }
+
+  _triggerFloorIntroStory(floor) {
+    const ch = getStoryForFloor(floor);
+    this.ui.toast(`${ch.chapterTitle}`, 'good');
+    const seen = this.save.story.seenIntros;
+    if (!seen.includes(floor)) {
+      seen.push(floor);
+      writeLocalSave(this.save);
+      this.ui.playStory(ch.intro);
+    }
   }
 
   getLocalPlayer() {
@@ -279,9 +314,19 @@ class VoxelDungeonsGame {
     return null;
   }
 
+  _extractGear(profile) {
+    return {
+      weaponTemplateId: profile.weaponTemplateId || profile.stats?.weaponTemplateId,
+      weaponRarity: profile.weaponRarity || profile.stats?.weaponRarity,
+      bowTemplateId: profile.bowTemplateId || profile.stats?.bowTemplateId,
+      helmetTemplateId: profile.helmetTemplateId || profile.stats?.helmetTemplateId,
+      armorTemplateId: profile.armorTemplateId || profile.stats?.armorTemplateId,
+      offhandTemplateId: profile.offhandTemplateId || profile.stats?.offhandTemplateId,
+    };
+  }
+
   _createPlayerRuntime(id, profile, isLocal, spawnOffset = { x: 0, z: 0 }) {
-    const wTmpl = getTemplate('weapon', profile.weaponTemplateId);
-    const visual = buildVoxelHero(profile.colorIdx, profile.armorColor, wTmpl);
+    const visual = buildVoxelHero(profile.colorIdx, this._extractGear(profile));
     const px = this.dungeon.spawnPos.x + spawnOffset.x;
     const pz = this.dungeon.spawnPos.z + spawnOffset.z;
     visual.root.position.set(px, 0, pz);
@@ -293,26 +338,35 @@ class VoxelDungeonsGame {
       name: profile.name || '方塊勇者',
       colorIdx: profile.colorIdx || 0,
       stats: profile.stats,
-      artifacts: profile.artifacts || ['totem', 'shockwave'],
+      artifacts: profile.artifacts || ['totem', 'shockwave', 'frost_nova'],
       x: px,
       z: pz,
       tx: px,
       tz: pz,
+      vx: 0,
+      vz: 0,
       rotY: 0,
+      targetRotY: 0,
       speed: 0,
       hp: profile.stats.maxHp,
       maxHp: profile.stats.maxHp,
       combo: 0,
       attackCd: 0,
       bowCd: 0,
+      bowAnimTimer: 0,
       rollCd: 0,
       rollTimer: 0,
+      afterimageTick: 0,
       rollDirX: 0,
       rollDirZ: 1,
       swiftTimer: 0,
       hasteTimer: 0,
+      cloakTimer: 0,
+      elixirTimer: 0,
+      guaranteedCrit: false,
       potionCd: 0,
-      artCd: [0, 0],
+      itemCd: 0,
+      artCd: [0, 0, 0],
       swingTimer: 0,
       invulnTimer: 0,
       dead: false,
@@ -323,14 +377,13 @@ class VoxelDungeonsGame {
   _rebuildLocalHeroVisual() {
     const me = this.getLocalPlayer();
     if (!me) return;
-    const stats = computePlayerStats(this.save);
-    const wTmpl = getTemplate('weapon', stats.weaponTemplateId);
+    const profile = buildPublicProfile(this.save);
     me.name = this.save.name;
     me.colorIdx = this.save.colorIdx;
     me.artifacts = this.save.equipped.artifacts;
     const pos = { x: me.x, z: me.z, rotY: me.rotY };
     this.worldGroup.remove(me.visual.root);
-    me.visual = buildVoxelHero(me.colorIdx, stats.armorColor, wTmpl);
+    me.visual = buildVoxelHero(me.colorIdx, this._extractGear(profile));
     me.visual.root.position.set(pos.x, 0, pos.z);
     me.visual.root.rotation.y = pos.rotY;
     this.worldGroup.add(me.visual.root);
@@ -344,6 +397,7 @@ class VoxelDungeonsGame {
     this.drops.clear();
     this.projectiles = [];
     this.vfx = [];
+    this.particles = [];
     this.totems = [];
   }
 
@@ -352,10 +406,10 @@ class VoxelDungeonsGame {
     this.seed = seed;
     this.portalOpen = false;
     this.floorCleared = false;
+    this.bossIntroPlayed = false;
     this.runKills = 0;
     this.runEmeralds = 0;
 
-    // Preserve connected players data before clearing meshes
     const existingPlayers = [...this.players.values()];
     this.players.clear();
     this._clearWorldEntities();
@@ -367,9 +421,9 @@ class VoxelDungeonsGame {
     this.scene.background.setHex(this.dungeon.biome.fog);
     this.scene.fog.color.setHex(this.dungeon.biome.fog);
     this.ambientLight.color.setHex(this.dungeon.biome.ambient);
+    this.hemiLight.color.setHex(this.dungeon.biome.ambient);
     this.sunLight.color.setHex(this.dungeon.biome.sun);
 
-    // Spawn chests
     this.dungeon.chests.forEach((ch) => {
       const mesh = buildChestMesh();
       mesh.root.position.set(ch.x, 0, ch.z);
@@ -377,11 +431,9 @@ class VoxelDungeonsGame {
       this.chests.set(ch.id, { ...ch, opened: false, visual: mesh });
     });
 
-    // Spawn local & remote players
     if (existingPlayers.length === 0) {
       const myId = this.net.mode === 'solo' ? 'local' : this.net.myPeerId;
-      const profile = buildPublicProfile(this.save);
-      const me = this._createPlayerRuntime(myId, profile, true);
+      const me = this._createPlayerRuntime(myId, buildPublicProfile(this.save), true);
       this.players.set(me.id, me);
     } else {
       existingPlayers.forEach((old, idx) => {
@@ -392,8 +444,7 @@ class VoxelDungeonsGame {
           : {
               name: old.name,
               colorIdx: old.colorIdx,
-              weaponTemplateId: old.stats.weaponTemplateId,
-              armorColor: old.stats.armorColor,
+              ...this._extractGear(old),
               artifacts: old.artifacts,
               stats: old.stats,
             };
@@ -402,9 +453,8 @@ class VoxelDungeonsGame {
       });
     }
 
-    // Host / Solo spawns authoritative enemies
     if (this.net.isHost()) {
-      const floorScale = 1 + (floor - 1) * 0.34;
+      const floorScale = 1 + (floor - 1) * 0.36;
       const squadScale = 1 + (this.players.size - 1) * 0.35;
       this.dungeon.enemySpawns.forEach((sp) => {
         const cfg = ENEMY_TYPES[sp.type];
@@ -418,7 +468,7 @@ class VoxelDungeonsGame {
         this.enemies.set(eid, {
           id: eid,
           type: sp.type,
-          name: cfg.name,
+          name: cfg.boss ? this.dungeon.biome.bossTitle : cfg.name,
           isBoss: Boolean(cfg.boss),
           x: sp.x,
           z: sp.z,
@@ -427,12 +477,13 @@ class VoxelDungeonsGame {
           rotY: 0,
           hp: maxHp,
           maxHp,
-          damage: Math.round(cfg.damage * (1 + (floor - 1) * 0.22)),
+          damage: Math.round(cfg.damage * (1 + (floor - 1) * 0.23)),
           speed: cfg.speed,
           radius: cfg.radius,
           attackCd: 0.6 + Math.random() * 0.8,
           flashTimer: 0,
           fuseTimer: 0,
+          freezeTimer: 0,
           aggro: false,
           visual,
         });
@@ -440,11 +491,8 @@ class VoxelDungeonsGame {
     }
 
     const me = this.getLocalPlayer();
-    if (me) {
-      this.camTarget.set(me.x, 0, me.z);
-    }
+    if (me) this.camTarget.set(me.x, 0, me.z);
 
-    // Notify connected clients of new floor
     if (this.net.mode === 'host') {
       this.net.broadcast({
         type: 'floor_init',
@@ -455,6 +503,9 @@ class VoxelDungeonsGame {
     }
 
     this._syncSquadUI();
+    if (this.started && floor > 1) {
+      this._triggerFloorIntroStory(floor);
+    }
   }
 
   _serializePlayersRoster() {
@@ -462,18 +513,15 @@ class VoxelDungeonsGame {
       id: p.id,
       name: p.name,
       colorIdx: p.colorIdx,
-      weaponTemplateId: p.stats.weaponTemplateId,
-      armorColor: p.stats.armorColor,
+      ...this._extractGear(p),
       artifacts: p.artifacts,
       stats: p.stats,
     }));
   }
 
-  // Host handles incoming client messages
   _handleClientMsg(peerId, msg) {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'hello') {
-      // Clamp incoming client stats to prevent tampered save exploits
       const safeProfile = this._sanitizeRemoteProfile(msg.profile);
       const hostP = this.getLocalPlayer();
       const offset = {
@@ -485,7 +533,6 @@ class VoxelDungeonsGame {
       this._syncSquadUI();
       this.ui.toast(`${newcomer.name} 加入了你的地牢！`, 'good');
 
-      // Send current floor + full roster to newcomer and update others
       this.net.sendToPeer(peerId, {
         type: 'floor_init',
         floor: this.floor,
@@ -493,21 +540,7 @@ class VoxelDungeonsGame {
         players: this._serializePlayersRoster(),
         portalOpen: this.portalOpen,
       });
-      this.net.broadcast(
-        {
-          type: 'player_joined',
-          player: {
-            id: newcomer.id,
-            name: newcomer.name,
-            colorIdx: newcomer.colorIdx,
-            weaponTemplateId: newcomer.stats.weaponTemplateId,
-            armorColor: newcomer.stats.armorColor,
-            artifacts: newcomer.artifacts,
-            stats: newcomer.stats,
-          },
-        },
-        peerId
-      );
+      this.net.broadcast({ type: 'player_joined', player: { id: newcomer.id, ...safeProfile } }, peerId);
     } else if (msg.type === 'profile_update') {
       const pl = this.players.get(peerId);
       if (!pl) return;
@@ -516,12 +549,10 @@ class VoxelDungeonsGame {
       pl.maxHp = safe.stats.maxHp;
       pl.hp = Math.min(pl.hp, pl.maxHp);
       pl.artifacts = safe.artifacts;
-      pl.visual.setArmorColor(safe.armorColor);
-      pl.visual.setWeapon(getTemplate('weapon', safe.weaponTemplateId));
+      pl.visual.setGear(this._extractGear(safe));
     } else if (msg.type === 'move') {
       const pl = this.players.get(peerId);
       if (!pl || pl.dead) return;
-      // Validate step distance lightly to keep movement smooth
       if (Math.hypot(msg.x - pl.x, msg.z - pl.z) < 6) {
         pl.x = msg.x;
         pl.z = msg.z;
@@ -542,46 +573,55 @@ class VoxelDungeonsGame {
       name: String(profile?.name || '隊友勇者').slice(0, 14),
       colorIdx: Math.abs(Math.floor(Number(profile?.colorIdx) || 1)) % 4,
       weaponTemplateId: profile?.weaponTemplateId || 'iron_sword',
-      armorColor: typeof profile?.armorColor === 'number' ? profile.armorColor : 0x2e75b5,
-      artifacts: Array.isArray(profile?.artifacts) ? profile.artifacts.slice(0, 2) : ['totem', 'shockwave'],
+      weaponRarity: profile?.weaponRarity || 'common',
+      bowTemplateId: profile?.bowTemplateId || 'short_bow',
+      helmetTemplateId: profile?.helmetTemplateId || 'leather_cap',
+      armorTemplateId: profile?.armorTemplateId || 'wanderer_tunic',
+      offhandTemplateId: profile?.offhandTemplateId || 'oak_buckler',
+      artifacts: Array.isArray(profile?.artifacts) ? profile.artifacts.slice(0, 3) : ['totem', 'shockwave', 'frost_nova'],
       stats: {
-        meleeDamage: Math.max(10, Math.min(420, Number(st.meleeDamage) || 28)),
-        bowDamage: Math.max(8, Math.min(360, Number(st.bowDamage) || 22)),
-        maxHp: Math.max(80, Math.min(1800, Number(st.maxHp) || 180)),
-        damageReduction: Math.max(0, Math.min(0.62, Number(st.damageReduction) || 0.1)),
-        moveSpeed: Math.max(4, Math.min(9.5, Number(st.moveSpeed) || 6.2)),
+        meleeDamage: Math.max(10, Math.min(480, Number(st.meleeDamage) || 28)),
+        bowDamage: Math.max(8, Math.min(420, Number(st.bowDamage) || 22)),
+        maxHp: Math.max(80, Math.min(2200, Number(st.maxHp) || 220)),
+        damageReduction: Math.max(0, Math.min(0.7, Number(st.damageReduction) || 0.1)),
+        moveSpeed: Math.max(4, Math.min(9.8, Number(st.moveSpeed) || 6.35)),
+        cdr: Math.max(0, Math.min(0.48, Number(st.cdr) || 0)),
+        emeraldBonus: Math.max(0, Math.min(1.5, Number(st.emeraldBonus) || 0)),
         attackSpeed: Math.max(0.6, Math.min(2.2, Number(st.attackSpeed) || 1.0)),
-        attackRange: Math.max(1.8, Math.min(3.5, Number(st.attackRange) || 2.5)),
+        attackRange: Math.max(1.8, Math.min(3.6, Number(st.attackRange) || 2.55)),
         attackArc: Math.max(1.0, Math.min(2.4, Number(st.attackArc) || 1.5)),
-        bowCooldown: Math.max(0.25, Math.min(1.0, Number(st.bowCooldown) || 0.48)),
-        bowSpeed: Math.max(16, Math.min(34, Number(st.bowSpeed) || 22)),
+        bowCooldown: Math.max(0.24, Math.min(1.0, Number(st.bowCooldown) || 0.46)),
+        bowSpeed: Math.max(16, Math.min(36, Number(st.bowSpeed) || 24)),
         leech: Math.max(0, Math.min(0.18, Number(st.leech) || 0)),
-        critChance: Math.max(0, Math.min(0.45, Number(st.critChance) || 0)),
-        lightningMult: Math.max(0, Math.min(1.1, Number(st.lightningMult) || 0)),
-        multishotChance: Math.max(0, Math.min(0.7, Number(st.multishotChance) || 0)),
-        swiftfootBonus: Math.max(0, Math.min(0.55, Number(st.swiftfootBonus) || 0)),
-        thornsRatio: Math.max(0, Math.min(0.95, Number(st.thornsRatio) || 0)),
+        critChance: Math.max(0, Math.min(0.65, Number(st.critChance) || 0)),
+        lightningMult: Math.max(0, Math.min(1.2, Number(st.lightningMult) || 0)),
+        multishotChance: Math.max(0, Math.min(0.75, Number(st.multishotChance) || 0)),
+        swiftfootBonus: Math.max(0, Math.min(0.6, Number(st.swiftfootBonus) || 0)),
+        thornsRatio: Math.max(0, Math.min(1.0, Number(st.thornsRatio) || 0)),
         weaponTemplateId: profile?.weaponTemplateId || 'iron_sword',
-        armorColor: typeof profile?.armorColor === 'number' ? profile.armorColor : 0x2e75b5,
+        weaponRarity: profile?.weaponRarity || 'common',
+        bowTemplateId: profile?.bowTemplateId || 'short_bow',
+        helmetTemplateId: profile?.helmetTemplateId || 'leather_cap',
+        armorTemplateId: profile?.armorTemplateId || 'wanderer_tunic',
+        offhandTemplateId: profile?.offhandTemplateId || 'oak_buckler',
       },
     };
   }
 
-  // Client handles authoritative messages from host
   _handleHostMsg(msg) {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'floor_init') {
-      this.players.clear();
-      this._loadFloor(msg.floor, msg.seed);
+      this.floor = msg.floor;
+      this.seed = msg.seed;
       this.players.clear();
       this._clearWorldEntities();
-      // Rebuild floor cleanly with full roster from host
       this.dungeon = generateDungeonData(msg.seed, msg.floor);
       this.dungeonVisuals = buildDungeonMesh(this.dungeon);
       this.worldGroup.add(this.dungeonVisuals.group);
       this.scene.background.setHex(this.dungeon.biome.fog);
       this.scene.fog.color.setHex(this.dungeon.biome.fog);
       this.ambientLight.color.setHex(this.dungeon.biome.ambient);
+      this.hemiLight.color.setHex(this.dungeon.biome.ambient);
       this.sunLight.color.setHex(this.dungeon.biome.sun);
 
       this.dungeon.chests.forEach((ch) => {
@@ -604,7 +644,7 @@ class VoxelDungeonsGame {
         this.dungeonVisuals.portalLight.intensity = 3.5;
       }
       this._syncSquadUI();
-      this.ui.toast(`已同步進入第 ${this.floor} 層 · ${this.dungeon.biome.name}`, 'good');
+      this._triggerFloorIntroStory(this.floor);
     } else if (msg.type === 'player_joined') {
       const p = msg.player;
       if (!this.players.has(p.id)) {
@@ -622,7 +662,6 @@ class VoxelDungeonsGame {
   }
 
   _applyHostSnapshot(snap) {
-    // Players
     const seenPlayers = new Set();
     (snap.players || []).forEach((ps) => {
       seenPlayers.add(ps.id);
@@ -638,6 +677,7 @@ class VoxelDungeonsGame {
         pl.speed = ps.sp;
         pl.rollTimer = ps.rt;
         pl.swingTimer = Math.max(pl.swingTimer, ps.sw || 0);
+        pl.combo = ps.cb || 0;
       }
     });
     for (const [pid, pl] of this.players.entries()) {
@@ -647,7 +687,6 @@ class VoxelDungeonsGame {
       }
     }
 
-    // Enemies
     const seenEnemies = new Set();
     (snap.enemies || []).forEach((es) => {
       seenEnemies.add(es.id);
@@ -660,7 +699,7 @@ class VoxelDungeonsGame {
         en = {
           id: es.id,
           type: es.t,
-          name: cfg.name,
+          name: cfg.boss ? this.dungeon.biome.bossTitle : cfg.name,
           isBoss: Boolean(cfg.boss),
           x: es.x,
           z: es.z,
@@ -671,6 +710,7 @@ class VoxelDungeonsGame {
           maxHp: es.mhp,
           flashTimer: 0,
           fuseTimer: es.ft || 0,
+          freezeTimer: es.fr || 0,
           visual,
         };
         this.enemies.set(es.id, en);
@@ -682,6 +722,7 @@ class VoxelDungeonsGame {
         en.hp = es.hp;
         en.maxHp = es.mhp;
         en.fuseTimer = es.ft || 0;
+        en.freezeTimer = es.fr || 0;
       }
       en.visual.setHpRatio(en.hp / Math.max(1, en.maxHp));
     });
@@ -693,7 +734,6 @@ class VoxelDungeonsGame {
       }
     }
 
-    // Chests
     (snap.chests || []).forEach((cs) => {
       const ch = this.chests.get(cs.id);
       if (ch && cs.o && !ch.opened) {
@@ -702,12 +742,11 @@ class VoxelDungeonsGame {
       }
     });
 
-    // Portal
     if (snap.portal && !this.portalOpen) {
       this.portalOpen = true;
       this.dungeonVisuals.portalCore.visible = true;
       this.dungeonVisuals.portalLight.intensity = 3.5;
-      this.ui.toast('紅石魔像王倒下了！傳送門已開啟！', 'good');
+      this.ui.toast('Boss 已被擊敗！傳送門已開啟！', 'good');
     }
 
     this._syncSquadUI();
@@ -715,20 +754,22 @@ class VoxelDungeonsGame {
 
   _applyHostEvent(ev) {
     if (ev.kind === 'slash') {
-      this._spawnSlashVfx(ev.x, ev.z, ev.rotY, ev.color, ev.range);
+      this._spawnSlashVfx(ev.x, ev.z, ev.rotY, ev.color, ev.range, ev.combo === 2);
       sfx.swing(ev.combo || 0);
     } else if (ev.kind === 'dmg') {
-      this._spawnWorldFloat(ev.x, 1.8, ev.z, ev.text, ev.cls);
+      this._spawnWorldFloat(ev.x, 1.85, ev.z, ev.text, ev.cls);
+      this._spawnVoxelBurst(ev.x, 1.0, ev.z, ev.cls === 'crit' ? 0xffd047 : ev.cls === 'frost' ? 0x8eeeff : 0xe8e2d8, ev.cls === 'crit' ? 9 : 5);
       if (ev.cls === 'crit') sfx.hit(true);
       else if (ev.cls === 'hurt') sfx.hurt();
       else sfx.hit(false);
-    } else if (ev.kind === 'shockwave') {
-      this._spawnRingVfx(ev.x, ev.z, 0x57d4ff, 4.6);
-      sfx.shockwave();
-    } else if (ev.kind === 'explode') {
-      this._spawnRingVfx(ev.x, ev.z, 0xff6229, 4.2);
-      sfx.explode();
-      this.screenShake = Math.max(this.screenShake, 0.35);
+    } else if (ev.kind === 'ring') {
+      this._spawnRingVfx(ev.x, ev.z, ev.color || 0x57d4ff, ev.radius || 4.6);
+      if (ev.sound === 'explode') {
+        sfx.explode();
+        this.screenShake = Math.max(this.screenShake, 0.34);
+      } else {
+        sfx.shockwave();
+      }
     } else if (ev.kind === 'totem') {
       this._spawnTotemVfx(ev.x, ev.z);
       sfx.potion();
@@ -737,45 +778,54 @@ class VoxelDungeonsGame {
       if (!ev.enemy) sfx.bow();
     } else if (ev.kind === 'floor_clear') {
       this.floorCleared = true;
-      this.ui.showResultModal({
-        victory: true,
-        floor: this.floor,
-        kills: this.runKills,
-        emeralds: this.runEmeralds,
-        isClient: true,
-        onContinue: () => {},
+      const ch = getStoryForFloor(this.floor);
+      this.ui.playStory(ch.clear, () => {
+        this.ui.showResultModal({
+          victory: true,
+          floor: this.floor,
+          kills: this.runKills,
+          emeralds: this.runEmeralds,
+          isClient: true,
+          onContinue: () => {},
+        });
       });
     }
   }
 
   _grantLocalReward(rw) {
     if (rw.emeralds) {
-      this.save.emeralds += rw.emeralds;
-      this.runEmeralds += rw.emeralds;
+      const bonus = computePlayerStats(this.save).emeraldBonus || 0;
+      const total = Math.max(1, Math.round(rw.emeralds * (1 + bonus)));
+      this.save.emeralds += total;
+      this.runEmeralds += total;
       sfx.emerald();
     }
-    if (rw.xp) {
-      this._addXp(rw.xp);
-    }
+    if (rw.xp) this._addXp(rw.xp);
     if (rw.kill) {
       this.runKills += 1;
       this.save.totalKills += 1;
     }
+    if (rw.consumableId && CONSUMABLES[rw.consumableId]) {
+      this.save.consumables[rw.consumableId] = Math.min(99, (this.save.consumables[rw.consumableId] || 0) + 1);
+      const def = CONSUMABLES[rw.consumableId];
+      sfx.loot('common');
+      this.ui.toast(`撿到戰鬥道具：${def.icon} ${def.name} x1`, 'good');
+    }
     if (rw.item) {
       this.save.inventory.push(rw.item);
-      if (this.save.inventory.length > 48) {
-        // Keep equipped items safe
-        const dropIdx = this.save.inventory.findIndex(
-          (i) => this.save.equipped[i.slot] !== i.id
-        );
+      if (this.save.inventory.length > 72) {
+        const dropIdx = this.save.inventory.findIndex((i) => this.save.equipped[i.slot] !== i.id);
         if (dropIdx >= 0) this.save.inventory.splice(dropIdx, 1);
       }
       const rInfo = RARITIES[rw.item.rarity] || RARITIES.common;
       sfx.loot(rw.item.rarity);
       this.ui.toast(`獲得 [${rInfo.label}] ${rw.item.name}（力量 ${rw.item.power}）`, 'good');
     }
-    if (rw.floorCleared && this.floor >= this.save.highestFloor) {
-      this.save.highestFloor = this.floor + 1;
+    if (rw.floorCleared) {
+      if (this.floor >= this.save.highestFloor) this.save.highestFloor = this.floor + 1;
+      if (!this.save.story.clearedChapters.includes(this.floor)) {
+        this.save.story.clearedChapters.push(this.floor);
+      }
     }
     writeLocalSave(this.save);
   }
@@ -798,6 +848,7 @@ class VoxelDungeonsGame {
         me.maxHp = st.maxHp;
         me.hp = me.maxHp;
         this._spawnWorldFloat(me.x, 2.3, me.z, `LEVEL UP! Lv.${this.save.level}`, 'crit');
+        this._spawnVoxelBurst(me.x, 1.2, me.z, 0xffdf6b, 14);
       }
       this.ui.toast(`升級至 Lv.${this.save.level}！獲得 +1 附魔點數`, 'good');
     }
@@ -810,27 +861,42 @@ class VoxelDungeonsGame {
 
     if (action === 'roll') {
       if (me.rollCd > 0 || me.rollTimer > 0) return;
-      me.rollCd = 1.65;
+      me.rollCd = 1.55;
       me.rollTimer = 0.28;
-      me.invulnTimer = 0.34;
-      if (me.stats.swiftfootBonus > 0) me.swiftTimer = 2.5;
+      me.afterimageTick = 0;
+      me.invulnTimer = 0.36;
+      if (me.stats.swiftfootBonus > 0) me.swiftTimer = 2.8;
       me.rollDirX = Math.sin(me.rotY);
       me.rollDirZ = Math.cos(me.rotY);
       sfx.roll();
-      if (this.net.mode === 'client') {
-        this.net.sendToHost({ type: 'action', action: 'roll' });
-      }
+      if (this.net.mode === 'client') this.net.sendToHost({ type: 'action', action: 'roll' });
       return;
     }
 
     if (action === 'potion') {
       if (me.potionCd > 0 || me.hp >= me.maxHp) return;
-      me.potionCd = 14;
+      me.potionCd = 13.5;
       sfx.potion();
+      if (this.net.isHost()) this._executeAction(me, 'potion');
+      else this.net.sendToHost({ type: 'action', action: 'potion' });
+      return;
+    }
+
+    if (action === 'consumable') {
+      if (me.itemCd > 0) return;
+      const cid = this.save.equipped.activeConsumable;
+      const qty = this.save.consumables?.[cid] || 0;
+      if (qty <= 0) {
+        this.ui.toast(`${CONSUMABLES[cid]?.name || '道具'}已用完，可在背包商店補充！`, 'warn');
+        return;
+      }
+      this.save.consumables[cid] = qty - 1;
+      writeLocalSave(this.save);
+      me.itemCd = 1.4;
       if (this.net.isHost()) {
-        this._executeAction(me, 'potion');
+        this._executeAction(me, 'consumable', { cid, rotY: me.rotY });
       } else {
-        this.net.sendToHost({ type: 'action', action: 'potion' });
+        this.net.sendToHost({ type: 'action', action: 'consumable', payload: { cid, rotY: me.rotY } });
       }
       return;
     }
@@ -840,27 +906,25 @@ class VoxelDungeonsGame {
       const artId = me.artifacts[idx];
       const def = ARTIFACTS[artId];
       if (!def || me.artCd[idx] > 0) return;
-      me.artCd[idx] = def.cooldown;
-      if (this.net.isHost()) {
-        this._executeAction(me, 'artifact', { artId });
-      } else {
-        this.net.sendToHost({ type: 'action', action: 'artifact', payload: { artId } });
-      }
+      const cdrMult = 1 - (me.stats.cdr || 0);
+      me.artCd[idx] = Math.max(2.5, def.cooldown * cdrMult);
+      if (this.net.isHost()) this._executeAction(me, 'artifact', { artId, rotY: me.rotY });
+      else this.net.sendToHost({ type: 'action', action: 'artifact', payload: { artId, rotY: me.rotY } });
       return;
     }
 
     if (action === 'attack') {
       if (me.attackCd > 0) return;
       const haste = me.hasteTimer > 0 ? 1.45 : 1.0;
-      me.attackCd = 0.38 / (me.stats.attackSpeed * haste);
+      me.attackCd = 0.36 / (me.stats.attackSpeed * haste);
       me.swingTimer = 0.24;
       me.combo = (me.combo + 1) % 3;
-      this._autoFaceNearestEnemy(me, me.stats.attackRange + 2.4);
+      this._autoFaceNearestEnemy(me, me.stats.attackRange + 2.6);
       if (this.net.isHost()) {
-        this._executeAction(me, 'attack', { rotY: me.rotY, combo: me.combo });
+        this._executeAction(me, 'attack', { rotY: me.targetRotY, combo: me.combo });
       } else {
         sfx.swing(me.combo);
-        this.net.sendToHost({ type: 'action', action: 'attack', payload: { rotY: me.rotY, combo: me.combo } });
+        this.net.sendToHost({ type: 'action', action: 'attack', payload: { rotY: me.targetRotY, combo: me.combo } });
       }
       return;
     }
@@ -869,12 +933,13 @@ class VoxelDungeonsGame {
       if (me.bowCd > 0) return;
       const haste = me.hasteTimer > 0 ? 1.35 : 1.0;
       me.bowCd = me.stats.bowCooldown / haste;
-      this._autoFaceNearestEnemy(me, 14);
+      me.bowAnimTimer = 0.24;
+      this._autoFaceNearestEnemy(me, 14.5);
       if (this.net.isHost()) {
-        this._executeAction(me, 'bow', { rotY: me.rotY });
+        this._executeAction(me, 'bow', { rotY: me.targetRotY });
       } else {
         sfx.bow();
-        this.net.sendToHost({ type: 'action', action: 'bow', payload: { rotY: me.rotY } });
+        this.net.sendToHost({ type: 'action', action: 'bow', payload: { rotY: me.targetRotY } });
       }
     }
   }
@@ -891,11 +956,13 @@ class VoxelDungeonsGame {
       }
     }
     if (best) {
-      player.rotY = Math.atan2(best.x - player.x, best.z - player.z);
+      player.targetRotY = Math.atan2(best.x - player.x, best.z - player.z);
+      player.rotY = player.targetRotY;
+    } else {
+      player.targetRotY = player.rotY;
     }
   }
 
-  // Authoritative combat action execution (Host or Solo)
   _executeAction(player, action, payload = {}) {
     if (action === 'potion') {
       const heal = Math.round(player.maxHp * 0.62);
@@ -904,31 +971,120 @@ class VoxelDungeonsGame {
       return;
     }
 
+    if (action === 'consumable') {
+      const cid = payload.cid;
+      const rotY = payload.rotY ?? player.rotY;
+      if (cid === 'steak') {
+        const heal = Math.round(player.maxHp * 0.45);
+        player.hp = Math.min(player.maxHp, player.hp + heal);
+        sfx.potion();
+        this._broadcastAndShowDmg(player.x, player.z, `+${heal}🍖`, 'heal');
+      } else if (cid === 'iron_elixir') {
+        player.elixirTimer = 10;
+        sfx.potion();
+        this._broadcastAndShowDmg(player.x, player.z, '鋼鐵護體!', 'loot');
+      } else if (cid === 'bomb') {
+        const bx = player.x + Math.sin(rotY) * 3.0;
+        const bz = player.z + Math.cos(rotY) * 3.0;
+        const dmg = Math.round(player.stats.meleeDamage * 3.1);
+        this._spawnRingVfx(bx, bz, 0xff6b2b, 5.2);
+        this._spawnVoxelBurst(bx, 0.8, bz, 0xff9b38, 16);
+        sfx.explode();
+        this.screenShake = Math.max(this.screenShake, 0.36);
+        this.net.broadcast({ type: 'event', kind: 'ring', x: bx, z: bz, color: 0xff6b2b, radius: 5.2, sound: 'explode' });
+        for (const en of this.enemies.values()) {
+          if (en.hp <= 0) continue;
+          const dx = en.x - bx;
+          const dz = en.z - bz;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= 5.2 + en.radius) {
+            this._damageEnemy(en, dmg, player, true, dx / (dist || 1), dz / (dist || 1), 1.6);
+          }
+        }
+      } else if (cid === 'scroll_thunder') {
+        const dmg = Math.round(player.stats.meleeDamage * 2.5);
+        sfx.shockwave();
+        let hits = 0;
+        for (const en of this.enemies.values()) {
+          if (en.hp <= 0) continue;
+          if (Math.hypot(en.x - player.x, en.z - player.z) <= 11) {
+            this._spawnRingVfx(en.x, en.z, 0x80e8ff, 2.4);
+            this.net.broadcast({ type: 'event', kind: 'ring', x: en.x, z: en.z, color: 0x80e8ff, radius: 2.4 });
+            this._damageEnemy(en, dmg, player, true, 0, 0, 0.8);
+            hits++;
+            if (hits >= 5) break;
+          }
+        }
+        if (hits === 0) this._broadcastAndShowDmg(player.x, player.z, '雷光閃耀!', 'loot');
+      }
+      return;
+    }
+
     if (action === 'artifact') {
       const artId = payload.artId;
+      const rotY = payload.rotY ?? player.rotY;
       if (artId === 'totem') {
         this.totems.push({ x: player.x, z: player.z, life: 4.2, tick: 0 });
         this._spawnTotemVfx(player.x, player.z);
         sfx.potion();
         this.net.broadcast({ type: 'event', kind: 'totem', x: player.x, z: player.z });
       } else if (artId === 'shockwave') {
-        const radius = 4.6;
-        const dmg = Math.round(player.stats.meleeDamage * 2.1);
+        const radius = 4.8;
+        const dmg = Math.round(player.stats.meleeDamage * 2.2);
         this._spawnRingVfx(player.x, player.z, 0x57d4ff, radius);
         sfx.shockwave();
-        this.net.broadcast({ type: 'event', kind: 'shockwave', x: player.x, z: player.z });
+        this.net.broadcast({ type: 'event', kind: 'ring', x: player.x, z: player.z, color: 0x57d4ff, radius });
         for (const en of this.enemies.values()) {
           if (en.hp <= 0) continue;
           const dx = en.x - player.x;
           const dz = en.z - player.z;
           const dist = Math.hypot(dx, dz);
           if (dist <= radius + en.radius) {
-            this._damageEnemy(en, dmg, player, true, dx / (dist || 1), dz / (dist || 1), 1.4);
+            this._damageEnemy(en, dmg, player, true, dx / (dist || 1), dz / (dist || 1), 1.5);
           }
         }
       } else if (artId === 'haste_mushroom') {
         player.hasteTimer = 6.0;
+        sfx.potion();
         this._broadcastAndShowDmg(player.x, player.z, '狂暴加速!', 'crit');
+      } else if (artId === 'frost_nova') {
+        const radius = 5.4;
+        const dmg = Math.round(player.stats.meleeDamage * 1.45);
+        this._spawnRingVfx(player.x, player.z, 0x8eeeff, radius);
+        this._spawnVoxelBurst(player.x, 0.8, player.z, 0xa8f2ff, 14);
+        sfx.shockwave();
+        this.net.broadcast({ type: 'event', kind: 'ring', x: player.x, z: player.z, color: 0x8eeeff, radius });
+        for (const en of this.enemies.values()) {
+          if (en.hp <= 0) continue;
+          if (Math.hypot(en.x - player.x, en.z - player.z) <= radius + en.radius) {
+            en.freezeTimer = en.isBoss ? 1.5 : 2.8;
+            this._damageEnemy(en, dmg, player, false, 0, 0, 0.3, 'frost');
+          }
+        }
+      } else if (artId === 'meteor_orb') {
+        const tx = player.x + Math.sin(rotY) * 4.5;
+        const tz = player.z + Math.cos(rotY) * 4.5;
+        const dmg = Math.round(player.stats.meleeDamage * 3.0);
+        this._spawnRingVfx(tx, tz, 0xff5921, 5.0);
+        this._spawnVoxelBurst(tx, 1.4, tz, 0xff9e38, 18);
+        sfx.explode();
+        this.screenShake = Math.max(this.screenShake, 0.35);
+        this.net.broadcast({ type: 'event', kind: 'ring', x: tx, z: tz, color: 0xff5921, radius: 5.0, sound: 'explode' });
+        for (const en of this.enemies.values()) {
+          if (en.hp <= 0) continue;
+          const dx = en.x - tx;
+          const dz = en.z - tz;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= 5.0 + en.radius) {
+            this._damageEnemy(en, dmg, player, true, dx / (dist || 1), dz / (dist || 1), 1.4);
+          }
+        }
+      } else if (artId === 'shadow_cloak') {
+        player.cloakTimer = 3.5;
+        player.invulnTimer = Math.max(player.invulnTimer, 2.0);
+        player.guaranteedCrit = true;
+        sfx.roll();
+        this._broadcastAndShowDmg(player.x, player.z, '暗影潛行!', 'loot');
       }
       return;
     }
@@ -938,10 +1094,12 @@ class VoxelDungeonsGame {
       const combo = payload.combo ?? 0;
       player.rotY = rotY;
       player.swingTimer = 0.24;
+      player.combo = combo;
 
       const wTmpl = getTemplate('weapon', player.stats.weaponTemplateId);
-      const slashColor = combo === 2 ? 0xffcb57 : wTmpl.color;
-      this._spawnSlashVfx(player.x, player.z, rotY, slashColor, player.stats.attackRange);
+      const isFinisher = combo === 2;
+      const slashColor = isFinisher ? 0xffcb57 : wTmpl.glow || wTmpl.color;
+      this._spawnSlashVfx(player.x, player.z, rotY, slashColor, player.stats.attackRange + (isFinisher ? 0.45 : 0), isFinisher);
       sfx.swing(combo);
       this.net.broadcast({
         type: 'event',
@@ -950,32 +1108,34 @@ class VoxelDungeonsGame {
         z: player.z,
         rotY,
         color: slashColor,
-        range: player.stats.attackRange,
+        range: player.stats.attackRange + (isFinisher ? 0.45 : 0),
         combo,
       });
 
       const fwdX = Math.sin(rotY);
       const fwdZ = Math.cos(rotY);
-      const comboMult = combo === 2 ? 1.38 : 1.0;
+      const comboMult = isFinisher ? 1.48 : 1.0;
+      const elixirMult = player.elixirTimer > 0 ? 1.25 : 1.0;
 
       for (const en of this.enemies.values()) {
         if (en.hp <= 0) continue;
         const dx = en.x - player.x;
         const dz = en.z - player.z;
         const dist = Math.hypot(dx, dz);
-        if (dist > player.stats.attackRange + en.radius + 0.35) continue;
+        const reach = player.stats.attackRange + en.radius + (isFinisher ? 0.75 : 0.38);
+        if (dist > reach) continue;
 
         const nx = dx / (dist || 1);
         const nz = dz / (dist || 1);
         const dot = fwdX * nx + fwdZ * nz;
         const angle = Math.acos(Math.max(-1, Math.min(1, dot)));
-        if (angle <= player.stats.attackArc * 0.72 || dist < 1.2) {
-          const isCrit = Math.random() < player.stats.critChance;
-          const dmg = Math.round(player.stats.meleeDamage * comboMult * (isCrit ? 2.2 : 1.0));
-          this._damageEnemy(en, dmg, player, isCrit, nx, nz, combo === 2 ? 0.85 : 0.45);
+        if (isFinisher || angle <= player.stats.attackArc * 0.74 || dist < 1.3) {
+          const isCrit = player.guaranteedCrit || Math.random() < player.stats.critChance;
+          if (player.guaranteedCrit) player.guaranteedCrit = false;
+          const dmg = Math.round(player.stats.meleeDamage * comboMult * elixirMult * (isCrit ? 2.2 : 1.0));
+          this._damageEnemy(en, dmg, player, isCrit, nx, nz, isFinisher ? 1.05 : 0.48);
 
-          // Chain lightning enchant
-          if (player.stats.lightningMult > 0 && Math.random() < 0.28) {
+          if (player.stats.lightningMult > 0 && Math.random() < 0.3) {
             this._triggerLightningChain(en, Math.round(player.stats.meleeDamage * player.stats.lightningMult), player);
           }
         }
@@ -986,8 +1146,9 @@ class VoxelDungeonsGame {
     if (action === 'bow') {
       const rotY = payload.rotY ?? player.rotY;
       player.rotY = rotY;
+      player.bowAnimTimer = 0.24;
       const multishot = Math.random() < player.stats.multishotChance;
-      const angles = multishot ? [rotY - 0.18, rotY, rotY + 0.18] : [rotY];
+      const angles = multishot ? [rotY - 0.17, rotY, rotY + 0.17] : [rotY];
 
       sfx.bow();
       angles.forEach((ang) => {
@@ -1000,7 +1161,7 @@ class VoxelDungeonsGame {
           z: sz,
           vx,
           vz,
-          damage: player.stats.bowDamage,
+          damage: Math.round(player.stats.bowDamage * (player.elixirTimer > 0 ? 1.25 : 1.0)),
           ownerId: player.id,
           isEnemy: false,
           life: 1.1,
@@ -1015,7 +1176,7 @@ class VoxelDungeonsGame {
     let jumps = 0;
     for (const other of this.enemies.values()) {
       if (other.id === sourceEnemy.id || other.hp <= 0) continue;
-      if (Math.hypot(other.x - sourceEnemy.x, other.z - sourceEnemy.z) <= 4.5) {
+      if (Math.hypot(other.x - sourceEnemy.x, other.z - sourceEnemy.z) <= 4.6) {
         this._damageEnemy(other, dmg, ownerPlayer, false, 0, 0, 0.2);
         jumps++;
         if (jumps >= 2) break;
@@ -1023,7 +1184,7 @@ class VoxelDungeonsGame {
     }
   }
 
-  _damageEnemy(enemy, dmg, attacker, isCrit, dirX, dirZ, knockback) {
+  _damageEnemy(enemy, dmg, attacker, isCrit, dirX, dirZ, knockback, clsOverride = '') {
     if (enemy.hp <= 0) return;
     enemy.hp -= dmg;
     enemy.aggro = true;
@@ -1033,11 +1194,17 @@ class VoxelDungeonsGame {
       moveWithSlide(this.dungeon, enemy, dirX * knockback, dirZ * knockback, enemy.radius);
     }
 
+    const cls = clsOverride || (isCrit ? 'crit' : '');
     const label = isCrit ? `${dmg}!` : `${dmg}`;
-    this._broadcastAndShowDmg(enemy.x, enemy.z, label, isCrit ? 'crit' : '');
+    this._broadcastAndShowDmg(enemy.x, enemy.z, label, cls);
+    this._spawnVoxelBurst(enemy.x, 1.05, enemy.z, isCrit ? 0xffd047 : cls === 'frost' ? 0x99f0ff : 0xe3dcd0, isCrit ? 9 : 5);
+
     if (attacker?.isLocal) {
       sfx.hit(isCrit);
-      if (isCrit) this.screenShake = Math.max(this.screenShake, 0.14);
+      if (isCrit) {
+        this.screenShake = Math.max(this.screenShake, 0.16);
+        this.hitStopTimer = 0.032; // Crisp hit-stop feel!
+      }
     }
 
     if (enemy.hp <= 0) {
@@ -1048,33 +1215,36 @@ class VoxelDungeonsGame {
   }
 
   _onEnemyKilled(enemy, killer) {
+    this._spawnVoxelBurst(enemy.x, 1.0, enemy.z, enemy.isBoss ? 0xff5929 : 0x69b865, enemy.isBoss ? 22 : 10);
     this.worldGroup.remove(enemy.visual.root);
     this.enemies.delete(enemy.id);
 
     const cfg = ENEMY_TYPES[enemy.type] || ENEMY_TYPES.zombie;
 
-    // Leech heal on kill
     if (killer && killer.stats.leech > 0 && !killer.dead) {
       const heal = Math.round(killer.maxHp * killer.stats.leech);
       killer.hp = Math.min(killer.maxHp, killer.hp + heal);
       this._broadcastAndShowDmg(killer.x, killer.z, `+${heal}`, 'heal');
     }
 
-    // Grant XP & kill count to all connected players
     this._grantLocalReward({ xp: cfg.xp, kill: true });
     this.net.broadcast({ type: 'reward', xp: cfg.xp, kill: true });
 
-    // Spawn emeralds on ground
-    const emAmount =
-      cfg.emeralds[0] + Math.floor(Math.random() * (cfg.emeralds[1] - cfg.emeralds[0] + 1));
+    const emAmount = cfg.emeralds[0] + Math.floor(Math.random() * (cfg.emeralds[1] - cfg.emeralds[0] + 1));
     this._spawnDrop({ kind: 'emerald', amount: emAmount, x: enemy.x, z: enemy.z });
 
-    // Loot gear roll
-    const dropChance = enemy.isBoss ? 1.0 : 0.24;
+    // Chance to drop a combat consumable!
+    if (Math.random() < (enemy.isBoss ? 1.0 : 0.16)) {
+      const consIds = Object.keys(CONSUMABLES);
+      const cid = consIds[Math.floor(Math.random() * consIds.length)];
+      this._spawnDrop({ kind: 'consumable', consumableId: cid, x: enemy.x - 0.65, z: enemy.z + 0.65 });
+    }
+
+    // 6-slot gear drop roll
+    const dropChance = enemy.isBoss ? 1.0 : 0.28;
     if (Math.random() < dropChance) {
-      const slots = ['weapon', 'bow', 'armor'];
-      const slot = slots[Math.floor(Math.random() * slots.length)];
-      const forced = enemy.isBoss ? (Math.random() < 0.55 ? 'unique' : 'rare') : null;
+      const slot = EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)];
+      const forced = enemy.isBoss ? (Math.random() < 0.6 ? 'unique' : 'rare') : null;
       const item = generateItem(slot, this.floor, forced);
       this._spawnDrop({
         kind: 'item',
@@ -1083,25 +1253,19 @@ class VoxelDungeonsGame {
         z: enemy.z + (Math.random() - 0.5) * 1.1,
       });
 
-      // Boss drops a bonus second item for squad excitement!
       if (enemy.isBoss) {
-        const bonusSlot = slots[Math.floor(Math.random() * slots.length)];
+        const bonusSlot = EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)];
         const bonusItem = generateItem(bonusSlot, this.floor, 'rare');
-        this._spawnDrop({
-          kind: 'item',
-          item: bonusItem,
-          x: enemy.x + 1.0,
-          z: enemy.z - 0.8,
-        });
+        this._spawnDrop({ kind: 'item', item: bonusItem, x: enemy.x + 1.0, z: enemy.z - 0.8 });
       }
     }
 
     if (enemy.isBoss) {
       this.portalOpen = true;
       this.dungeonVisuals.portalCore.visible = true;
-      this.dungeonVisuals.portalLight.intensity = 3.5;
+      this.dungeonVisuals.portalLight.intensity = 3.8;
       sfx.levelUp();
-      this.ui.toast('紅石魔像王倒下了！撿完神裝踏入翡翠傳送門前往下一層！', 'good');
+      this.ui.toast(`${enemy.name} 倒下了！撿完神裝踏入翡翠傳送門！`, 'good');
     }
   }
 
@@ -1129,17 +1293,17 @@ class VoxelDungeonsGame {
     this.projectiles.push({ x, z, vx, vz, isEnemy, visualOnly: true, life: 0.75, mesh });
   }
 
-  _spawnSlashVfx(x, z, rotY, color, range) {
-    const mesh = buildSlashArcMesh(color, range);
-    mesh.position.set(x, 0.85, z);
+  _spawnSlashVfx(x, z, rotY, color, range, fullCircle = false) {
+    const mesh = buildSlashArcMesh(color, range, fullCircle);
+    mesh.position.set(x, 0.88, z);
     mesh.rotation.z = -rotY + Math.PI / 2;
     this.worldGroup.add(mesh);
-    this.vfx.push({ mesh, age: 0, maxAge: 0.18, type: 'slash' });
+    this.vfx.push({ mesh, age: 0, maxAge: fullCircle ? 0.24 : 0.18, type: 'slash' });
   }
 
   _spawnRingVfx(x, z, color, maxRadius) {
     const mesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.4, 0.75, 24),
+      new THREE.RingGeometry(0.4, 0.78, 26),
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
@@ -1163,12 +1327,7 @@ class VoxelDungeonsGame {
     pillar.position.y = 0.58;
     const aura = new THREE.Mesh(
       new THREE.RingGeometry(3.4, 3.65, 28),
-      new THREE.MeshBasicMaterial({
-        color: 0x52ff9b,
-        transparent: true,
-        opacity: 0.45,
-        side: THREE.DoubleSide,
-      })
+      new THREE.MeshBasicMaterial({ color: 0x52ff9b, transparent: true, opacity: 0.45, side: THREE.DoubleSide })
     );
     aura.rotation.x = -Math.PI / 2;
     aura.position.y = 0.08;
@@ -1176,6 +1335,34 @@ class VoxelDungeonsGame {
     group.position.set(x, 0, z);
     this.worldGroup.add(group);
     this.vfx.push({ mesh: group, age: 0, maxAge: 4.2, type: 'totem' });
+  }
+
+  _spawnVoxelBurst(x, y, z, colorHex, count = 7) {
+    const geo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+    const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 2.2 + Math.random() * 4.5;
+      this.worldGroup.add(m);
+      this.particles.push({
+        mesh: m,
+        vx: Math.cos(ang) * spd,
+        vy: 3.2 + Math.random() * 3.8,
+        vz: Math.sin(ang) * spd,
+        age: 0,
+        maxAge: 0.38 + Math.random() * 0.22,
+      });
+    }
+  }
+
+  _spawnAfterimage(x, z, rotY) {
+    const ghost = buildAfterimageMesh(0x88f0ff);
+    ghost.position.set(x, 0.85, z);
+    ghost.rotation.y = rotY;
+    this.worldGroup.add(ghost);
+    this.vfx.push({ mesh: ghost, age: 0, maxAge: 0.22, type: 'ghost' });
   }
 
   _broadcastAndShowDmg(x, z, text, cls = '') {
@@ -1195,7 +1382,9 @@ class VoxelDungeonsGame {
 
   _damagePlayer(player, rawDmg, sourceEnemy = null) {
     if (player.dead || player.invulnTimer > 0) return;
-    const finalDmg = Math.max(2, Math.round(rawDmg * (1 - (player.stats.damageReduction || 0))));
+    const elixirRed = player.elixirTimer > 0 ? 0.4 : 0;
+    const totalRed = Math.min(0.84, (player.stats.damageReduction || 0) + elixirRed);
+    const finalDmg = Math.max(2, Math.round(rawDmg * (1 - totalRed)));
     player.hp = Math.max(0, player.hp - finalDmg);
     player.invulnTimer = 0.38;
 
@@ -1205,7 +1394,6 @@ class VoxelDungeonsGame {
       this.screenShake = Math.max(this.screenShake, 0.24);
     }
 
-    // Thorns reflect
     if (sourceEnemy && player.stats.thornsRatio > 0 && sourceEnemy.hp > 0) {
       const reflect = Math.max(4, Math.round(rawDmg * player.stats.thornsRatio));
       this._damageEnemy(sourceEnemy, reflect, player, false, 0, 0, 0.15);
@@ -1221,9 +1409,7 @@ class VoxelDungeonsGame {
           kills: this.runKills,
           emeralds: this.runEmeralds,
           isClient: false,
-          onContinue: () => {
-            this._loadFloor(this.floor, Math.floor(10000 + Math.random() * 89999));
-          },
+          onContinue: () => this._loadFloor(this.floor, Math.floor(10000 + Math.random() * 89999)),
         });
       }
     }
@@ -1242,75 +1428,95 @@ class VoxelDungeonsGame {
     const me = this.getLocalPlayer();
     if (!me) return;
 
-    // Cooldowns
     me.attackCd = Math.max(0, me.attackCd - dt);
     me.bowCd = Math.max(0, me.bowCd - dt);
+    me.bowAnimTimer = Math.max(0, me.bowAnimTimer - dt);
     me.rollCd = Math.max(0, me.rollCd - dt);
     me.potionCd = Math.max(0, me.potionCd - dt);
+    me.itemCd = Math.max(0, me.itemCd - dt);
     me.artCd[0] = Math.max(0, me.artCd[0] - dt);
     me.artCd[1] = Math.max(0, me.artCd[1] - dt);
+    me.artCd[2] = Math.max(0, me.artCd[2] - dt);
     me.swingTimer = Math.max(0, me.swingTimer - dt);
     me.invulnTimer = Math.max(0, me.invulnTimer - dt);
     me.swiftTimer = Math.max(0, me.swiftTimer - dt);
     me.hasteTimer = Math.max(0, me.hasteTimer - dt);
+    me.cloakTimer = Math.max(0, me.cloakTimer - dt);
+    me.elixirTimer = Math.max(0, me.elixirTimer - dt);
 
-    if (!this.started || me.dead) return;
-
-    // Hold-to-repeat attack/bow for effortless mobile play
-    if (this.input.attackHeld && me.attackCd <= 0) {
-      this._triggerLocalAction('attack');
-    } else if (this.input.bowHeld && me.bowCd <= 0) {
-      this._triggerLocalAction('bow');
+    if (!this.started || me.dead) {
+      me.visual.animate(this.elapsed, 0, 0, 0, 0, 0, false);
+      return;
     }
+
+    if (this.input.attackHeld && me.attackCd <= 0) this._triggerLocalAction('attack');
+    else if (this.input.bowHeld && me.bowCd <= 0) this._triggerLocalAction('bow');
 
     if (me.rollTimer > 0) {
       me.rollTimer = Math.max(0, me.rollTimer - dt);
-      const rollSpeed = 14.5;
+      me.afterimageTick -= dt;
+      if (me.afterimageTick <= 0) {
+        me.afterimageTick = 0.06;
+        this._spawnAfterimage(me.x, me.z, me.rotY);
+      }
+      const rollSpeed = 15.0;
       moveWithSlide(this.dungeon, me, me.rollDirX * rollSpeed * dt, me.rollDirZ * rollSpeed * dt, 0.42);
       me.speed = rollSpeed;
     } else {
       const move = this.input.getWorldMoveVector();
-      if (move.mag > 0) {
-        let spd = me.stats.moveSpeed;
-        if (me.swiftTimer > 0) spd *= 1 + me.stats.swiftfootBonus;
-        if (me.hasteTimer > 0) spd *= 1.3;
-        moveWithSlide(this.dungeon, me, move.x * spd * dt, move.z * spd * dt, 0.42);
-        me.rotY = Math.atan2(move.x, move.z);
-        me.speed = spd * move.mag;
-      } else {
-        me.speed = 0;
+      let maxSpd = me.stats.moveSpeed;
+      if (me.swiftTimer > 0) maxSpd *= 1 + me.stats.swiftfootBonus;
+      if (me.hasteTimer > 0) maxSpd *= 1.32;
+      if (me.cloakTimer > 0) maxSpd *= 1.38;
+
+      // Smooth velocity inertia for fluid movement
+      const targetVx = move.mag > 0 ? move.x * maxSpd * move.mag : 0;
+      const targetVz = move.mag > 0 ? move.z * maxSpd * move.mag : 0;
+      const accel = move.mag > 0 ? 18 : 22;
+      me.vx += (targetVx - me.vx) * Math.min(1, dt * accel);
+      me.vz += (targetVz - me.vz) * Math.min(1, dt * accel);
+
+      const curSpeed = Math.hypot(me.vx, me.vz);
+      if (curSpeed > 0.05) {
+        moveWithSlide(this.dungeon, me, me.vx * dt, me.vz * dt, 0.42);
+        if (me.swingTimer <= 0 && me.bowAnimTimer <= 0) {
+          me.targetRotY = Math.atan2(me.vx, me.vz);
+        }
       }
+      me.rotY = lerpAngle(me.rotY, me.targetRotY, dt * 18);
+      me.speed = curSpeed;
     }
 
     me.visual.root.position.set(me.x, 0, me.z);
     me.visual.root.rotation.y = me.rotY;
     const rollProg = me.rollTimer > 0 ? 1 - me.rollTimer / 0.28 : 0;
     const swingProg = me.swingTimer > 0 ? 1 - me.swingTimer / 0.24 : 0;
-    me.visual.animate(this.elapsed, me.speed, swingProg, rollProg);
+    const bowProg = me.bowAnimTimer > 0 ? 1 - me.bowAnimTimer / 0.24 : 0;
+    me.visual.animate(this.elapsed, me.speed, swingProg, me.combo, rollProg, bowProg, me.cloakTimer > 0);
   }
 
   _updateRemotePlayers(dt) {
     for (const pl of this.players.values()) {
       if (pl.isLocal) continue;
       if (this.net.mode === 'client') {
-        pl.x += (pl.tx - pl.x) * Math.min(1, dt * 14);
-        pl.z += (pl.tz - pl.z) * Math.min(1, dt * 14);
+        pl.x += (pl.tx - pl.x) * Math.min(1, dt * 15);
+        pl.z += (pl.tz - pl.z) * Math.min(1, dt * 15);
       }
       pl.swingTimer = Math.max(0, pl.swingTimer - dt);
       pl.invulnTimer = Math.max(0, pl.invulnTimer - dt);
       pl.hasteTimer = Math.max(0, pl.hasteTimer - dt);
+      pl.elixirTimer = Math.max(0, pl.elixirTimer - dt);
       pl.visual.root.position.set(pl.x, 0, pl.z);
       pl.visual.root.rotation.y = pl.rotY;
       const rollProg = pl.rollTimer > 0 ? 1 - pl.rollTimer / 0.28 : 0;
       const swingProg = pl.swingTimer > 0 ? 1 - pl.swingTimer / 0.24 : 0;
-      pl.visual.animate(this.elapsed, pl.speed || 0, swingProg, rollProg);
+      pl.visual.animate(this.elapsed, pl.speed || 0, swingProg, pl.combo || 0, rollProg, 0, false);
     }
   }
 
   _updateAuthoritativeWorld(dt) {
     const alivePlayers = [...this.players.values()].filter((p) => !p.dead);
 
-    // Healing totems
     for (let i = this.totems.length - 1; i >= 0; i--) {
       const t = this.totems[i];
       t.life -= dt;
@@ -1328,53 +1534,60 @@ class VoxelDungeonsGame {
       if (t.life <= 0) this.totems.splice(i, 1);
     }
 
-    // Chests proximity open
     for (const ch of this.chests.values()) {
       if (ch.opened) continue;
       for (const p of alivePlayers) {
-        if (Math.hypot(p.x - ch.x, p.z - ch.z) < 1.8) {
+        if (Math.hypot(p.x - ch.x, p.z - ch.z) < 1.85) {
           ch.opened = true;
           ch.visual.setOpened(true);
           sfx.loot(ch.tier === 'rare' ? 'rare' : 'common');
-          this._spawnDrop({ kind: 'emerald', amount: 14 + this.floor * 4, x: ch.x - 0.6, z: ch.z + 0.7 });
-          const slots = ['weapon', 'bow', 'armor'];
+          this._spawnVoxelBurst(ch.x, 0.9, ch.z, 0xffd24c, 12);
+          this._spawnDrop({ kind: 'emerald', amount: 15 + this.floor * 5, x: ch.x - 0.6, z: ch.z + 0.7 });
+          const slot = EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)];
           const item = generateItem(
-            slots[Math.floor(Math.random() * slots.length)],
+            slot,
             this.floor,
-            ch.tier === 'rare' ? (Math.random() < 0.35 ? 'unique' : 'rare') : null
+            ch.tier === 'rare' ? (Math.random() < 0.42 ? 'unique' : 'rare') : null
           );
           this._spawnDrop({ kind: 'item', item, x: ch.x + 0.6, z: ch.z + 0.7 });
+          const consIds = Object.keys(CONSUMABLES);
+          this._spawnDrop({
+            kind: 'consumable',
+            consumableId: consIds[Math.floor(Math.random() * consIds.length)],
+            x: ch.x,
+            z: ch.z + 1.0,
+          });
           this.ui.toast('開啟了地牢寶箱！', 'good');
           break;
         }
       }
     }
 
-    // Drops magnet & pickup
     for (const [did, drop] of this.drops.entries()) {
       drop.age += dt;
-      drop.visual.spinTarget.rotation.y = this.elapsed * 2.4;
-      drop.visual.spinTarget.position.y = 0.48 + Math.sin(this.elapsed * 4 + drop.x) * 0.08;
+      drop.visual.spinTarget.rotation.y = this.elapsed * 2.6;
+      drop.visual.spinTarget.position.y = 0.5 + Math.sin(this.elapsed * 4.2 + drop.x) * 0.09;
 
-      if (drop.age < 0.3) continue;
+      if (drop.age < 0.28) continue;
       let picked = false;
       for (const p of alivePlayers) {
         const dist = Math.hypot(p.x - drop.x, p.z - drop.z);
-        if (dist < 2.2) {
-          // Gentle pull toward player
-          drop.x += ((p.x - drop.x) / (dist || 1)) * 7.5 * dt;
-          drop.z += ((p.z - drop.z) / (dist || 1)) * 7.5 * dt;
+        if (dist < 2.5) {
+          drop.x += ((p.x - drop.x) / (dist || 1)) * 8.2 * dt;
+          drop.z += ((p.z - drop.z) / (dist || 1)) * 8.2 * dt;
           drop.visual.root.position.set(drop.x, 0, drop.z);
         }
-        if (dist < 0.95) {
+        if (dist < 0.98) {
           picked = true;
           if (drop.kind === 'emerald') {
             this._grantLocalReward({ emeralds: drop.amount });
             this.net.broadcast({ type: 'reward', emeralds: drop.amount });
             this._broadcastAndShowDmg(p.x, p.z, `+${drop.amount}💎`, 'loot');
+          } else if (drop.kind === 'consumable') {
+            this._grantLocalReward({ consumableId: drop.consumableId });
+            this.net.broadcast({ type: 'reward', consumableId: drop.consumableId });
           } else if (drop.kind === 'item') {
             this._grantLocalReward({ item: drop.item });
-            // Co-op generous loot: teammates also receive their own rolled copy of equal rarity!
             this.net.connections.forEach((_, peerId) => {
               const peerCopy = generateItem(drop.item.slot, this.floor, drop.item.rarity);
               this.net.sendToPeer(peerId, { type: 'reward', item: peerCopy });
@@ -1389,7 +1602,6 @@ class VoxelDungeonsGame {
       }
     }
 
-    // Enemies AI
     let activeBoss = null;
     for (const en of this.enemies.values()) {
       if (en.hp <= 0) continue;
@@ -1397,11 +1609,12 @@ class VoxelDungeonsGame {
 
       en.flashTimer = Math.max(0, en.flashTimer - dt);
       en.attackCd = Math.max(0, en.attackCd - dt);
+      en.freezeTimer = Math.max(0, en.freezeTimer - dt);
 
-      // Find nearest alive player
       let target = null;
       let bestDist = Infinity;
       for (const p of alivePlayers) {
+        if (p.cloakTimer > 0) continue;
         const d = Math.hypot(p.x - en.x, p.z - en.z);
         if (d < bestDist) {
           bestDist = d;
@@ -1412,26 +1625,33 @@ class VoxelDungeonsGame {
       const cfg = ENEMY_TYPES[en.type];
       let moving = false;
 
-      if (target && (en.aggro || bestDist < (en.isBoss ? 13 : 9.5))) {
+      if (en.freezeTimer <= 0 && target && (en.aggro || bestDist < (en.isBoss ? 13.5 : 9.8))) {
+        if (en.isBoss && !this.bossIntroPlayed) {
+          this.bossIntroPlayed = true;
+          const ch = getStoryForFloor(this.floor);
+          if (!this.save.story.seenBosses.includes(this.floor)) {
+            this.save.story.seenBosses.push(this.floor);
+            writeLocalSave(this.save);
+            this.ui.playStory(ch.bossMeet);
+          }
+        }
         en.aggro = true;
         const dx = target.x - en.x;
         const dz = target.z - en.z;
         const dist = bestDist || 0.001;
-        en.rotY = Math.atan2(dx, dz);
+        en.rotY = lerpAngle(en.rotY, Math.atan2(dx, dz), dt * 10);
 
         if (cfg.exploder) {
           if (dist < cfg.attackRange || en.fuseTimer > 0) {
             en.fuseTimer += dt;
             if (en.fuseTimer >= cfg.fuseTime) {
-              // Boomer explodes!
               this._spawnRingVfx(en.x, en.z, 0xff6229, cfg.explodeRadius);
+              this._spawnVoxelBurst(en.x, 0.8, en.z, 0x5be864, 15);
               sfx.explode();
               this.screenShake = Math.max(this.screenShake, 0.35);
-              this.net.broadcast({ type: 'event', kind: 'explode', x: en.x, z: en.z });
+              this.net.broadcast({ type: 'event', kind: 'ring', x: en.x, z: en.z, color: 0xff6229, radius: cfg.explodeRadius, sound: 'explode' });
               alivePlayers.forEach((p) => {
-                if (Math.hypot(p.x - en.x, p.z - en.z) <= cfg.explodeRadius) {
-                  this._damagePlayer(p, en.damage);
-                }
+                if (Math.hypot(p.x - en.x, p.z - en.z) <= cfg.explodeRadius) this._damagePlayer(p, en.damage);
               });
               this.worldGroup.remove(en.visual.root);
               this.enemies.delete(en.id);
@@ -1451,37 +1671,26 @@ class VoxelDungeonsGame {
           }
           if (dist <= cfg.attackRange && en.attackCd <= 0) {
             en.attackCd = cfg.attackCooldown;
-            const speed = 13.5;
+            const speed = 13.8;
             const vx = (dx / dist) * speed;
             const vz = (dz / dist) * speed;
-            this._spawnProjectile({
-              x: en.x,
-              z: en.z,
-              vx,
-              vz,
-              damage: en.damage,
-              isEnemy: true,
-              life: 1.4,
-            });
+            this._spawnProjectile({ x: en.x, z: en.z, vx, vz, damage: en.damage, isEnemy: true, life: 1.4 });
             this.net.broadcast({ type: 'event', kind: 'arrow', x: en.x, z: en.z, vx, vz, enemy: true });
           }
         } else {
-          // Melee / Boss
           if (dist > cfg.attackRange) {
             moveWithSlide(this.dungeon, en, (dx / dist) * en.speed * dt, (dz / dist) * en.speed * dt, en.radius);
             moving = true;
           } else if (en.attackCd <= 0) {
             en.attackCd = cfg.attackCooldown;
             if (en.isBoss) {
-              // Boss AoE seismic slam
               this._spawnRingVfx(en.x, en.z, 0xff4c24, cfg.slamRadius);
+              this._spawnVoxelBurst(en.x, 0.5, en.z, 0xff6229, 14);
               sfx.explode();
               this.screenShake = Math.max(this.screenShake, 0.3);
-              this.net.broadcast({ type: 'event', kind: 'explode', x: en.x, z: en.z });
+              this.net.broadcast({ type: 'event', kind: 'ring', x: en.x, z: en.z, color: 0xff4c24, radius: cfg.slamRadius, sound: 'explode' });
               alivePlayers.forEach((p) => {
-                if (Math.hypot(p.x - en.x, p.z - en.z) <= cfg.slamRadius) {
-                  this._damagePlayer(p, en.damage, en);
-                }
+                if (Math.hypot(p.x - en.x, p.z - en.z) <= cfg.slamRadius) this._damagePlayer(p, en.damage, en);
               });
             } else {
               this._damagePlayer(target, en.damage, en);
@@ -1492,29 +1701,29 @@ class VoxelDungeonsGame {
 
       en.visual.root.position.set(en.x, 0, en.z);
       en.visual.root.rotation.y = en.rotY;
-      en.visual.setFlash(en.flashTimer > 0, en.fuseTimer > 0 ? en.fuseTimer / (cfg.fuseTime || 1) : 0);
-      en.visual.animate(this.elapsed, moving);
+      en.visual.setFlash(en.flashTimer > 0, en.fuseTimer > 0 ? en.fuseTimer / (cfg.fuseTime || 1) : 0, en.freezeTimer > 0);
+      en.visual.animate(this.elapsed, moving && en.freezeTimer <= 0);
     }
 
     this.ui.updateBossBar(activeBoss && activeBoss.aggro ? activeBoss : null);
 
-    // Check portal entry after boss defeat
     if (this.portalOpen && !this.floorCleared) {
       for (const p of alivePlayers) {
-        if (Math.hypot(p.x - this.dungeon.portalPos.x, p.z - this.dungeon.portalPos.z) < 1.8) {
+        if (Math.hypot(p.x - this.dungeon.portalPos.x, p.z - this.dungeon.portalPos.z) < 1.85) {
           this.floorCleared = true;
           this._grantLocalReward({ floorCleared: true });
           this.net.broadcast({ type: 'reward', floorCleared: true });
           this.net.broadcast({ type: 'event', kind: 'floor_clear' });
-          this.ui.showResultModal({
-            victory: true,
-            floor: this.floor,
-            kills: this.runKills,
-            emeralds: this.runEmeralds,
-            isClient: false,
-            onContinue: () => {
-              this._loadFloor(this.floor + 1, Math.floor(10000 + Math.random() * 89999));
-            },
+          const ch = getStoryForFloor(this.floor);
+          this.ui.playStory(ch.clear, () => {
+            this.ui.showResultModal({
+              victory: true,
+              floor: this.floor,
+              kills: this.runKills,
+              emeralds: this.runEmeralds,
+              isClient: false,
+              onContinue: () => this._loadFloor(this.floor + 1, Math.floor(10000 + Math.random() * 89999)),
+            });
           });
           break;
         }
@@ -1527,13 +1736,13 @@ class VoxelDungeonsGame {
     for (const en of this.enemies.values()) {
       const dx = en.tx - en.x;
       const dz = en.tz - en.z;
-      en.x += dx * Math.min(1, dt * 13);
-      en.z += dz * Math.min(1, dt * 13);
+      en.x += dx * Math.min(1, dt * 14);
+      en.z += dz * Math.min(1, dt * 14);
       en.flashTimer = Math.max(0, en.flashTimer - dt);
       en.visual.root.position.set(en.x, 0, en.z);
       en.visual.root.rotation.y = en.rotY;
-      en.visual.setFlash(en.flashTimer > 0, en.fuseTimer > 0 ? en.fuseTimer : 0);
-      en.visual.animate(this.elapsed, Math.hypot(dx, dz) > 0.04);
+      en.visual.setFlash(en.flashTimer > 0, en.fuseTimer > 0 ? en.fuseTimer : 0, en.freezeTimer > 0);
+      en.visual.animate(this.elapsed, Math.hypot(dx, dz) > 0.04 && en.freezeTimer <= 0);
       if (en.isBoss && en.hp > 0) activeBoss = en;
     }
     this.ui.updateBossBar(activeBoss);
@@ -1550,9 +1759,7 @@ class VoxelDungeonsGame {
       let hit = pr.life <= 0;
       const gx = Math.floor(pr.x / 2);
       const gy = Math.floor(pr.z / 2);
-      if (!hit && this.dungeon.grid[gy]?.[gx] !== 1) {
-        hit = true;
-      }
+      if (!hit && this.dungeon.grid[gy]?.[gx] !== 1) hit = true;
 
       if (!hit && !pr.visualOnly && this.net.isHost()) {
         if (pr.isEnemy) {
@@ -1566,8 +1773,9 @@ class VoxelDungeonsGame {
         } else {
           const owner = this.players.get(pr.ownerId);
           for (const en of this.enemies.values()) {
-            if (en.hp > 0 && Math.hypot(en.x - pr.x, en.z - pr.z) < en.radius + 0.45) {
-              const isCrit = owner && Math.random() < (owner.stats.critChance || 0);
+            if (en.hp > 0 && Math.hypot(en.x - pr.x, en.z - pr.z) < en.radius + 0.48) {
+              const isCrit = owner && (owner.guaranteedCrit || Math.random() < (owner.stats.critChance || 0));
+              if (owner?.guaranteedCrit) owner.guaranteedCrit = false;
               const dmg = Math.round(pr.damage * (isCrit ? 2.0 : 1.0));
               const len = Math.hypot(pr.vx, pr.vz) || 1;
               this._damageEnemy(en, dmg, owner, isCrit, pr.vx / len, pr.vz / len, 0.35);
@@ -1594,19 +1802,38 @@ class VoxelDungeonsGame {
         continue;
       }
       if (fx.type === 'slash') {
-        fx.mesh.material.opacity = 0.78 * (1 - p);
-        fx.mesh.scale.setScalar(0.85 + p * 0.32);
+        fx.mesh.material.opacity = 0.84 * (1 - p);
+        fx.mesh.scale.setScalar(0.84 + p * 0.34);
       } else if (fx.type === 'ring') {
         fx.mesh.scale.setScalar(1 + p * fx.maxScale);
         fx.mesh.material.opacity = 0.85 * (1 - p);
+      } else if (fx.type === 'ghost') {
+        fx.mesh.material.opacity = 0.42 * (1 - p);
       }
+    }
+
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const pt = this.particles[i];
+      pt.age += dt;
+      if (pt.age >= pt.maxAge) {
+        this.worldGroup.remove(pt.mesh);
+        this.particles.splice(i, 1);
+        continue;
+      }
+      pt.vy -= 14 * dt;
+      pt.mesh.position.x += pt.vx * dt;
+      pt.mesh.position.y = Math.max(0.08, pt.mesh.position.y + pt.vy * dt);
+      pt.mesh.position.z += pt.vz * dt;
+      pt.mesh.rotation.x += dt * 7;
+      pt.mesh.rotation.y += dt * 5;
+      pt.mesh.scale.setScalar(1 - pt.age / pt.maxAge);
     }
   }
 
   _updateNetworkSync(dt) {
     if (!this.net.isOnline()) return;
     this.netSyncTimer += dt;
-    if (this.netSyncTimer < 0.055) return; // ~18 Hz
+    if (this.netSyncTimer < 0.05) return; // ~20 Hz smooth co-op sync
     this.netSyncTimer = 0;
 
     if (this.net.mode === 'client') {
@@ -1636,6 +1863,7 @@ class VoxelDungeonsGame {
           dead: p.dead,
           rt: Number(p.rollTimer.toFixed(2)),
           sw: Number(p.swingTimer.toFixed(2)),
+          cb: p.combo || 0,
         })),
         enemies: [...this.enemies.values()].map((e) => ({
           id: e.id,
@@ -1646,6 +1874,7 @@ class VoxelDungeonsGame {
           hp: Math.ceil(e.hp),
           mhp: e.maxHp,
           ft: Number(e.fuseTimer.toFixed(2)),
+          fr: Number((e.freezeTimer || 0).toFixed(2)),
         })),
         chests: [...this.chests.values()].map((c) => ({ id: c.id, o: c.opened })),
       });
@@ -1653,43 +1882,50 @@ class VoxelDungeonsGame {
   }
 
   _loop(now) {
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    const rawDt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
+
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt);
+      this.renderer.render(this.scene, this.camera);
+      requestAnimationFrame((t) => this._loop(t));
+      return;
+    }
+
+    const dt = rawDt;
     this.elapsed += dt;
 
-    // Flicker dungeon torches
     if (this.dungeonVisuals) {
       this.dungeonVisuals.torchFlames.forEach((tf) => {
-        const s = 0.88 + Math.sin(this.elapsed * 11 + tf.phase) * 0.16;
-        tf.mesh.scale.set(s, s * 1.15, s);
+        const s = 0.88 + Math.sin(this.elapsed * 12 + tf.phase) * 0.16;
+        tf.mesh.scale.set(s, s * 1.18, s);
       });
       this.dungeonVisuals.torchLights.forEach((tl) => {
-        tl.light.intensity = tl.base + Math.sin(this.elapsed * 9 + tl.phase) * 0.55;
+        tl.light.intensity = tl.base + Math.sin(this.elapsed * 9 + tl.phase) * 0.6;
       });
+      if (this.dungeonVisuals.motes) {
+        this.dungeonVisuals.motes.position.y = Math.sin(this.elapsed * 0.8) * 0.25;
+      }
     }
 
     this._updateLocalPlayer(dt);
     this._updateRemotePlayers(dt);
 
     if (this.started) {
-      if (this.net.isHost()) {
-        this._updateAuthoritativeWorld(dt);
-      } else {
-        this._updateClientVisualEnemies(dt);
-      }
+      if (this.net.isHost()) this._updateAuthoritativeWorld(dt);
+      else this._updateClientVisualEnemies(dt);
       this._updateProjectilesAndVfx(dt);
       this._updateNetworkSync(dt);
     }
 
-    // Smooth isometric camera follow
     const me = this.getLocalPlayer();
     if (me) {
-      this.camTarget.x += (me.x - this.camTarget.x) * Math.min(1, dt * 7);
-      this.camTarget.z += (me.z - this.camTarget.z) * Math.min(1, dt * 7);
+      this.camTarget.x += (me.x - this.camTarget.x) * Math.min(1, dt * 8);
+      this.camTarget.z += (me.z - this.camTarget.z) * Math.min(1, dt * 8);
       let sx = 0;
       let sz = 0;
       if (this.screenShake > 0) {
-        this.screenShake = Math.max(0, this.screenShake - dt * 1.6);
+        this.screenShake = Math.max(0, this.screenShake - dt * 1.8);
         sx = (Math.random() - 0.5) * this.screenShake * 1.5;
         sz = (Math.random() - 0.5) * this.screenShake * 1.5;
       }
@@ -1703,13 +1939,16 @@ class VoxelDungeonsGame {
       this.sunLight.target.position.set(this.camTarget.x, 0, this.camTarget.z);
       this.heroLantern.position.set(me.x, 3.2, me.z);
 
+      const ch = getStoryForFloor(this.floor);
       const objective = this.portalOpen
-        ? 'Boss 已擊敗！前往翡翠傳送門進入下一層'
-        : `剩餘敵人 ${this.enemies.size} 隻 · 擊倒紅石魔像王`;
+        ? 'Boss 已擊敗！前往翡翠傳送門進入下一章'
+        : `${ch.chapterTitle} · 剩餘敵人 ${this.enemies.size} 隻`;
 
       this.ui.updateHud(this.save, me.hp, me.maxHp, this.floor, this.dungeon.biome.name, objective, {
         art0: me.artCd[0],
         art1: me.artCd[1],
+        art2: me.artCd[2],
+        item: me.itemCd,
         potion: me.potionCd,
         roll: me.rollCd,
       });

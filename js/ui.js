@@ -1,21 +1,41 @@
-import { ARTIFACTS, ENCHANTMENTS, PLAYER_COLORS, RARITIES } from './config.js';
 import {
+  ARTIFACTS,
+  CONSUMABLES,
+  ENCHANTMENTS,
+  EQUIP_SLOTS,
+  PLAYER_COLORS,
+  RARITIES,
+  SLOT_META,
+} from './config.js';
+import {
+  buyConsumable,
+  buyMysteryBox,
   computePlayerStats,
   createStarterSave,
   exportSaveCode,
   forgeUpgradeItem,
+  getEquippedItem,
   importSaveCode,
   salvageItem,
   upgradeItemEnchant,
   writeLocalSave,
   xpNeededForLevel,
 } from './storage.js';
+import { STORY_CHAPTERS, STORY_SPEAKERS, renderSpeakerPortrait } from './story.js';
 import { sfx } from './audio.js';
 
 export class UIManager {
   constructor(actions) {
     this.actions = actions;
     this.activeTab = 'weapon';
+    this.storyQueue = [];
+    this.storyIndex = 0;
+    this.storyOnDone = null;
+    this.typeTimer = null;
+    this.currentFullLine = '';
+    this.isTyping = false;
+    this.portraitCache = new Map();
+
     this.el = {
       titleOverlay: document.getElementById('title-overlay'),
       inputHeroName: document.getElementById('input-hero-name'),
@@ -40,11 +60,20 @@ export class UIManager {
       minimap: document.getElementById('minimap-canvas'),
       squadList: document.getElementById('squad-list'),
       dlgBag: document.getElementById('dlg-bag'),
+      dlgStory: document.getElementById('dlg-story'),
       dlgSave: document.getElementById('dlg-save'),
       dlgCoop: document.getElementById('dlg-coop'),
       dlgResult: document.getElementById('dlg-result'),
       bagStats: document.getElementById('bag-stats-bar'),
+      equippedLoadout: document.getElementById('equipped-loadout'),
       bagContent: document.getElementById('bag-content'),
+      storyJournalContent: document.getElementById('story-journal-content'),
+      storyBox: document.getElementById('story-box'),
+      storyPortrait: document.getElementById('story-portrait'),
+      storySpeaker: document.getElementById('story-speaker'),
+      storyRole: document.getElementById('story-role'),
+      storyProgress: document.getElementById('story-progress'),
+      storyLine: document.getElementById('story-line'),
       saveCodeOut: document.getElementById('save-code-out'),
       saveCodeIn: document.getElementById('save-code-in'),
       coopStatusBox: document.getElementById('coop-status-box'),
@@ -59,8 +88,13 @@ export class UIManager {
       btnMute: document.getElementById('btn-mute'),
       art0Ico: document.getElementById('art-0-ico'),
       art1Ico: document.getElementById('art-1-ico'),
+      art2Ico: document.getElementById('art-2-ico'),
       art0Cd: document.getElementById('art-0-cd'),
       art1Cd: document.getElementById('art-1-cd'),
+      art2Cd: document.getElementById('art-2-cd'),
+      itemIco: document.getElementById('item-ico'),
+      itemQty: document.getElementById('item-qty'),
+      itemCd: document.getElementById('item-cd'),
       potionCd: document.getElementById('potion-cd'),
       rollCd: document.getElementById('roll-cd'),
     };
@@ -69,7 +103,6 @@ export class UIManager {
     this._bindButtons();
   }
 
-  // Fallback for browsers without native <dialog closedby="any">
   _installDialogLightDismissFallback() {
     if ('closedBy' in HTMLDialogElement.prototype) return;
     const isOutside = (e, dialog) => {
@@ -78,9 +111,7 @@ export class UIManager {
     };
     for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
       let pressedOutside = false;
-      dialog.addEventListener('pointerdown', (e) => {
-        pressedOutside = isOutside(e, dialog);
-      });
+      dialog.addEventListener('pointerdown', (e) => { pressedOutside = isOutside(e, dialog); });
       dialog.addEventListener('pointerup', (e) => {
         if (pressedOutside && isOutside(e, dialog)) dialog.close();
       });
@@ -115,13 +146,16 @@ export class UIManager {
       });
     });
 
-    this.el.inputHeroName.addEventListener('change', () => {
-      this._commitHeroProfile();
-    });
+    this.el.inputHeroName.addEventListener('change', () => this._commitHeroProfile());
 
     document.getElementById('btn-open-bag').addEventListener('click', () => {
       sfx.click();
       this.openBag();
+    });
+
+    document.getElementById('btn-open-story').addEventListener('click', () => {
+      sfx.click();
+      this.openStoryJournal();
     });
 
     document.getElementById('btn-open-coop').addEventListener('click', () => {
@@ -134,9 +168,7 @@ export class UIManager {
       this.openSave();
     });
 
-    this.el.btnMute.addEventListener('click', () => {
-      this.actions.onToggleMute();
-    });
+    this.el.btnMute.addEventListener('click', () => this.actions.onToggleMute());
 
     document.getElementById('btn-fullscreen').addEventListener('click', () => {
       sfx.click();
@@ -149,13 +181,25 @@ export class UIManager {
       }
     });
 
+    // Story dialogue controls
+    document.getElementById('btn-story-next').addEventListener('click', () => {
+      sfx.click();
+      this.advanceStory();
+    });
+    document.getElementById('btn-story-skip').addEventListener('click', () => {
+      sfx.click();
+      this.closeStory();
+    });
+    this.el.storyBox.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      this.advanceStory();
+    });
+
     // Bag tabs
     document.querySelectorAll('.tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         sfx.click();
-        this.activeTab = btn.dataset.tab;
-        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
-        this.renderBag(this.actions.getSave());
+        this.switchBagTab(btn.dataset.tab);
       });
     });
 
@@ -283,7 +327,7 @@ export class UIManager {
     this.el.inputHeroName.value = save.name;
     this.setSelectedColor(save.colorIdx);
     const stats = computePlayerStats(save);
-    let summary = `本機自動存檔：Lv.${save.level} · 戰力 ${stats.powerScore} · 綠寶石 ${save.emeralds} · 最高通關第 ${save.highestFloor} 層`;
+    let summary = `本機存檔：Lv.${save.level} · 戰力 ${stats.powerScore} · 綠寶石 ${save.emeralds} · 進度第 ${save.highestFloor} 章`;
     if (inviteRoom) {
       this.el.inputRoomCode.value = inviteRoom;
       summary += ` ｜ 偵測到邀請房號 ${inviteRoom}，按「連線開房 / 加入」直接入隊！`;
@@ -295,9 +339,130 @@ export class UIManager {
     this.el.titleOverlay.classList.add('hidden');
   }
 
+  switchBagTab(tab) {
+    this.activeTab = tab;
+    document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+    this.renderBag(this.actions.getSave());
+  }
+
   openBag() {
     this.renderBag(this.actions.getSave());
     if (!this.el.dlgBag.open) this.el.dlgBag.showModal();
+  }
+
+  openStoryJournal() {
+    const save = this.actions.getSave();
+    const cleared = new Set(save.story?.clearedChapters || []);
+    this.el.storyJournalContent.innerHTML = STORY_CHAPTERS.map((ch) => {
+      const isCleared = cleared.has(ch.floor);
+      const isUnlocked = ch.floor <= Math.max(save.highestFloor, this.actions.getFloor());
+      const badge = isCleared ? '✅ 已通關' : isUnlocked ? '🔥 進行中' : '🔒 未解鎖';
+      return `
+        <article class="chapter-card ${isCleared ? 'cleared' : isUnlocked ? 'unlocked' : ''}">
+          <div class="chapter-top">
+            <strong>${ch.chapterTitle}</strong>
+            <span class="chapter-badge ${isCleared ? 'done' : ''}">${badge}</span>
+          </div>
+          <p class="item-meta">${isUnlocked ? ch.summary : '繼續深入地牢以揭開本章真相...'}</p>
+          ${
+            isUnlocked
+              ? `<div class="btn-row"><button class="ghost-btn sm" type="button" data-replay-ch="${ch.floor}">▶ 重播本章開場劇情</button></div>`
+              : ''
+          }
+        </article>
+      `;
+    }).join('');
+
+    this.el.storyJournalContent.querySelectorAll('[data-replay-ch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sfx.click();
+        const ch = STORY_CHAPTERS.find((c) => c.floor === Number(btn.dataset.replayCh));
+        this.el.dlgStory.close();
+        if (ch) this.playStory(ch.intro);
+      });
+    });
+
+    if (!this.el.dlgStory.open) this.el.dlgStory.showModal();
+  }
+
+  // Typewriter Story Dialogue Banner
+  playStory(lines, onDone = null) {
+    if (!Array.isArray(lines) || lines.length === 0) {
+      onDone?.();
+      return;
+    }
+    this.storyQueue = lines;
+    this.storyIndex = 0;
+    this.storyOnDone = onDone;
+    this.el.storyBox.classList.remove('hidden');
+    this._renderStoryLine();
+  }
+
+  _getPortraitUrl(speakerId) {
+    const save = this.actions.getSave();
+    const heroHex = `#${(PLAYER_COLORS[save.colorIdx % PLAYER_COLORS.length]?.tunic ?? 0x3a8f63)
+      .toString(16)
+      .padStart(6, '0')}`;
+    const key = speakerId === 'hero' ? `hero_${heroHex}` : speakerId;
+    if (!this.portraitCache.has(key)) {
+      this.portraitCache.set(key, renderSpeakerPortrait(speakerId, heroHex));
+    }
+    return this.portraitCache.get(key);
+  }
+
+  _renderStoryLine() {
+    clearInterval(this.typeTimer);
+    const entry = this.storyQueue[this.storyIndex];
+    if (!entry) {
+      this.closeStory();
+      return;
+    }
+    const sp = STORY_SPEAKERS[entry.speaker] || STORY_SPEAKERS.hero;
+    const save = this.actions.getSave();
+    this.el.storyPortrait.src = this._getPortraitUrl(entry.speaker);
+    this.el.storySpeaker.textContent = entry.speaker === 'hero' ? save.name : sp.name;
+    this.el.storyRole.textContent = sp.title;
+    this.el.storyProgress.textContent = `${this.storyIndex + 1} / ${this.storyQueue.length}`;
+
+    this.currentFullLine = entry.text;
+    this.isTyping = true;
+    this.el.storyLine.textContent = '';
+    let i = 0;
+    this.typeTimer = setInterval(() => {
+      i += 2;
+      if (i >= this.currentFullLine.length) {
+        this.el.storyLine.textContent = this.currentFullLine;
+        this.isTyping = false;
+        clearInterval(this.typeTimer);
+      } else {
+        this.el.storyLine.textContent = this.currentFullLine.slice(0, i);
+      }
+    }, 24);
+  }
+
+  advanceStory() {
+    if (this.isTyping) {
+      clearInterval(this.typeTimer);
+      this.el.storyLine.textContent = this.currentFullLine;
+      this.isTyping = false;
+      return;
+    }
+    this.storyIndex += 1;
+    if (this.storyIndex >= this.storyQueue.length) {
+      this.closeStory();
+    } else {
+      this._renderStoryLine();
+    }
+  }
+
+  closeStory() {
+    clearInterval(this.typeTimer);
+    this.isTyping = false;
+    this.storyQueue = [];
+    this.el.storyBox.classList.add('hidden');
+    const cb = this.storyOnDone;
+    this.storyOnDone = null;
+    cb?.();
   }
 
   openSave() {
@@ -311,7 +476,7 @@ export class UIManager {
   }
 
   closeAllDialogs() {
-    [this.el.dlgBag, this.el.dlgSave, this.el.dlgCoop, this.el.dlgResult].forEach((d) => {
+    [this.el.dlgBag, this.el.dlgStory, this.el.dlgSave, this.el.dlgCoop, this.el.dlgResult].forEach((d) => {
       if (d.open) d.close();
     });
   }
@@ -321,9 +486,7 @@ export class UIManager {
     node.className = `toast ${tone}`;
     node.textContent = msg;
     this.el.toastStack.appendChild(node);
-    setTimeout(() => {
-      node.remove();
-    }, 3200);
+    setTimeout(() => node.remove(), 3200);
   }
 
   updateHud(save, hp, maxHp, floor, biomeName, objective, cooldowns) {
@@ -347,8 +510,14 @@ export class UIManager {
 
     const art0 = ARTIFACTS[save.equipped.artifacts[0]] || ARTIFACTS.totem;
     const art1 = ARTIFACTS[save.equipped.artifacts[1]] || ARTIFACTS.shockwave;
+    const art2 = ARTIFACTS[save.equipped.artifacts[2]] || ARTIFACTS.frost_nova;
     this.el.art0Ico.textContent = art0.icon;
     this.el.art1Ico.textContent = art1.icon;
+    this.el.art2Ico.textContent = art2.icon;
+
+    const activeCons = CONSUMABLES[save.equipped.activeConsumable] || CONSUMABLES.bomb;
+    this.el.itemIco.textContent = activeCons.icon;
+    this.el.itemQty.textContent = save.consumables?.[activeCons.id] || 0;
 
     const setCd = (el, val) => {
       if (val > 0.05) {
@@ -363,6 +532,8 @@ export class UIManager {
     if (cooldowns) {
       setCd(this.el.art0Cd, cooldowns.art0);
       setCd(this.el.art1Cd, cooldowns.art1);
+      setCd(this.el.art2Cd, cooldowns.art2);
+      setCd(this.el.itemCd, cooldowns.item);
       setCd(this.el.potionCd, cooldowns.potion);
       setCd(this.el.rollCd, cooldowns.roll);
     }
@@ -434,7 +605,7 @@ export class UIManager {
       for (let x = 0; x < dungeon.width; x++) {
         const c = dungeon.grid[y][x];
         if (c === 1) {
-          ctx.fillStyle = '#4f4942';
+          ctx.fillStyle = '#524b44';
           ctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
         } else if (c === 2) {
           ctx.fillStyle = '#2d2824';
@@ -443,20 +614,17 @@ export class UIManager {
       }
     }
 
-    // Chests
     chests.forEach((ch) => {
       if (ch.opened) return;
       ctx.fillStyle = '#f5c242';
       ctx.fillRect((ch.x / 2) * sx - 2, (ch.z / 2) * sy - 2, 4, 4);
     });
 
-    // Portal
     if (portalOpen) {
       ctx.fillStyle = '#38ff95';
       ctx.fillRect((dungeon.portalPos.x / 2) * sx - 3, (dungeon.portalPos.z / 2) * sy - 3, 6, 6);
     }
 
-    // Enemies
     enemies.forEach((en) => {
       if (en.hp <= 0) return;
       ctx.fillStyle = en.isBoss ? '#ff3b1f' : '#d96b59';
@@ -464,7 +632,6 @@ export class UIManager {
       ctx.fillRect((en.x / 2) * sx - sz / 2, (en.z / 2) * sy - sz / 2, sz, sz);
     });
 
-    // Players
     players.forEach((pl) => {
       ctx.fillStyle = pl.isLocal ? '#63ffa2' : '#57c4ff';
       ctx.fillRect((pl.x / 2) * sx - 2.5, (pl.z / 2) * sy - 2.5, 5, 5);
@@ -478,10 +645,109 @@ export class UIManager {
       <span>🏹 遠程 <strong>${stats.bowDamage}</strong></span>
       <span>❤️ 血量 <strong>${stats.maxHp}</strong></span>
       <span>🛡️ 減傷 <strong>${Math.round(stats.damageReduction * 100)}%</strong></span>
-      <span>💎 綠寶石 <strong>${save.emeralds}</strong></span>
-      <span>✨ 附魔點 <strong>${save.enchantPoints}</strong></span>
+      <span>💥 暴擊 <strong>${Math.round(stats.critChance * 100)}%</strong></span>
+      <span>💎 <strong>${save.emeralds}</strong></span>
+      <span>✨ <strong>${save.enchantPoints}</strong></span>
     `;
 
+    // 6-slot equipped strip
+    this.el.equippedLoadout.innerHTML = EQUIP_SLOTS.map((slot) => {
+      const item = getEquippedItem(save, slot);
+      const meta = SLOT_META[slot];
+      return `
+        <button type="button" class="loadout-slot" data-jump-slot="${slot}">
+          <span class="slot-tag">${meta.icon} ${meta.label}</span>
+          <span class="slot-val rarity-${item?.rarity || 'common'}">${item?.name || '空'}</span>
+        </button>
+      `;
+    }).join('');
+
+    this.el.equippedLoadout.querySelectorAll('[data-jump-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sfx.click();
+        this.switchBagTab(btn.dataset.jumpSlot);
+      });
+    });
+
+    // Tab: Consumables & Emerald Supply Shop
+    if (this.activeTab === 'items') {
+      const floor = this.actions.getFloor();
+      const boxPrice = Math.round(38 + floor * 10);
+      const cards = Object.values(CONSUMABLES).map((c) => {
+        const qty = save.consumables?.[c.id] || 0;
+        const isSelected = save.equipped.activeConsumable === c.id;
+        return `
+          <article class="item-card ${isSelected ? 'equipped' : ''}">
+            <div class="item-head">
+              <span class="item-name">${c.icon} ${c.name}</span>
+              <span class="item-power">持有 ${qty} 個</span>
+            </div>
+            <p class="item-meta">${c.desc}</p>
+            <div class="item-actions">
+              <button class="primary-btn sm" type="button" data-select-cons="${c.id}">
+                ${isSelected ? '✅ 快捷中' : '設為快捷鍵'}
+              </button>
+              <button class="secondary-btn sm" type="button" data-buy-cons="${c.id}">
+                購買 (${c.price}💎)
+              </button>
+            </div>
+          </article>
+        `;
+      });
+
+      cards.push(`
+        <article class="item-card">
+          <div class="item-head">
+            <span class="item-name rarity-unique">🎁 巴爾克神秘鍛造箱</span>
+            <span class="item-power">必出稀有 / 獨特</span>
+          </div>
+          <p class="item-meta">由老鐵匠隨機打造一件當前層數對應的 6 格神裝（含頭盔、盾牌、飾品、武器）。</p>
+          <div class="item-actions">
+            <button class="secondary-btn sm" type="button" id="btn-buy-box">🎲 抽取 (${boxPrice}💎)</button>
+          </div>
+        </article>
+      `);
+
+      this.el.bagContent.innerHTML = cards.join('');
+
+      this.el.bagContent.querySelectorAll('[data-select-cons]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sfx.click();
+          save.equipped.activeConsumable = btn.dataset.selectCons;
+          writeLocalSave(save);
+          this.renderBag(save);
+          this.toast(`快捷道具切換為 ${CONSUMABLES[btn.dataset.selectCons].name}`, 'good');
+        });
+      });
+
+      this.el.bagContent.querySelectorAll('[data-buy-cons]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const res = buyConsumable(save, btn.dataset.buyCons);
+          if (res.ok) {
+            sfx.emerald();
+            this.renderBag(save);
+            this.toast(`購買了 ${res.def.icon} ${res.def.name} x1`, 'good');
+          } else {
+            this.toast(res.reason, 'warn');
+          }
+        });
+      });
+
+      document.getElementById('btn-buy-box')?.addEventListener('click', () => {
+        const res = buyMysteryBox(save, floor);
+        if (res.ok) {
+          sfx.loot(res.item.rarity);
+          this.renderBag(save);
+          const rInfo = RARITIES[res.item.rarity];
+          this.toast(`鍛造出 [${rInfo.label}] ${res.item.name}（力量 ${res.item.power}）！`, 'good');
+        } else {
+          this.toast(res.reason, 'warn');
+        }
+      });
+      return;
+    }
+
+    // Tab: 3-Slot Artifacts
     if (this.activeTab === 'artifacts') {
       const equippedArts = save.equipped.artifacts;
       this.el.bagContent.innerHTML = Object.values(ARTIFACTS)
@@ -495,12 +761,14 @@ export class UIManager {
               </div>
               <p class="item-meta">${art.desc}</p>
               <div class="item-actions">
-                <button class="primary-btn sm" data-equip-art="${art.id}" data-slot="0" type="button">
-                  ${slotIdx === 0 ? '✅ 槽位 1' : '裝至槽位 1'}
-                </button>
-                <button class="secondary-btn sm" data-equip-art="${art.id}" data-slot="1" type="button">
-                  ${slotIdx === 1 ? '✅ 槽位 2' : '裝至槽位 2'}
-                </button>
+                ${[0, 1, 2]
+                  .map(
+                    (s) => `
+                  <button class="${slotIdx === s ? 'primary-btn' : 'ghost-btn'} sm" data-equip-art="${art.id}" data-slot="${s}" type="button">
+                    ${slotIdx === s ? `✅ 槽 ${s + 1}` : `槽 ${s + 1}`}
+                  </button>`
+                  )
+                  .join('')}
               </div>
             </article>
           `;
@@ -512,9 +780,9 @@ export class UIManager {
           sfx.click();
           const artId = btn.dataset.equipArt;
           const slot = Number(btn.dataset.slot);
-          const otherSlot = slot === 0 ? 1 : 0;
-          if (save.equipped.artifacts[otherSlot] === artId) {
-            save.equipped.artifacts[otherSlot] = save.equipped.artifacts[slot];
+          const existing = save.equipped.artifacts.indexOf(artId);
+          if (existing >= 0 && existing !== slot) {
+            save.equipped.artifacts[existing] = save.equipped.artifacts[slot];
           }
           save.equipped.artifacts[slot] = artId;
           writeLocalSave(save);
@@ -525,6 +793,7 @@ export class UIManager {
       return;
     }
 
+    // Standard 6 equipment slots
     const items = save.inventory
       .filter((it) => it.slot === this.activeTab)
       .sort((a, b) => {
@@ -569,8 +838,8 @@ export class UIManager {
             <div class="item-actions">
               ${
                 isEq
-                  ? `<span class="res-pill emerald-pill">✅ 已裝備</span>`
-                  : `<button class="primary-btn sm" type="button" data-equip-id="${item.id}">裝備</button>`
+                  ? `<span class="res-pill emerald-pill">✅ 已穿戴</span>`
+                  : `<button class="primary-btn sm" type="button" data-equip-id="${item.id}">穿戴</button>`
               }
               <button class="secondary-btn sm" type="button" data-forge-id="${item.id}">
                 🔨 強化 (${forgeCost}💎)
@@ -595,7 +864,7 @@ export class UIManager {
         writeLocalSave(save);
         this.actions.onEquipmentChanged();
         this.renderBag(save);
-        this.toast(`已裝備 ${item.name}`, 'good');
+        this.toast(`已穿戴 ${item.name}，3D 外觀已更新！`, 'good');
       });
     });
 
@@ -647,9 +916,9 @@ export class UIManager {
     this.el.resultTitle.textContent = victory ? `🏆 第 ${floor} 層攻略成功！` : '💀 勇者倒下了';
     this.el.resultDesc.textContent = victory
       ? isClient
-        ? '你與房主成功擊倒紅石魔像王！等待房主開啟下一層地牢。'
-        : '紅石魔像王已化作碎石，更深層的地牢正等著你——怪物更強、掉落神裝機率更高！'
-      : '別擔心！你在這趟冒險中拿到的綠寶石與裝備都已自動存檔，調整裝備再戰吧。';
+        ? '你與房主成功擊倒守護魔像！等待房主開啟下一章地牢。'
+        : '封印已被淨化，下一章地牢的大門開啟了——怪物更強、掉落神裝與道具更豐富！'
+      : '別擔心！你在這趟冒險中拿到的綠寶石、道具與裝備都已自動存檔，整理裝備再戰吧。';
 
     this.el.resultStats.innerHTML = `
       <div class="stat-tile">目前層數<strong>第 ${floor} 層</strong></div>

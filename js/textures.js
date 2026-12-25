@@ -7,6 +7,7 @@ function makePixelCanvas(size, drawFn) {
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
   drawFn(ctx, size);
   const tex = new THREE.CanvasTexture(canvas);
   tex.magFilter = THREE.NearestFilter;
@@ -32,41 +33,104 @@ function shiftColor(hex, delta) {
   return `#${c.getHexString()}`;
 }
 
-export function getStoneTexture(baseHex, seed = 1, hasMoss = false) {
-  const key = `stone_${baseHex}_${seed}_${hasMoss}`;
+function hexStr(val) {
+  return typeof val === 'number' ? `#${val.toString(16).padStart(6, '0')}` : val;
+}
+
+// High-detail 32x32 voxel stone brick texture with bevels, cracks, and biome accents
+export function getStoneTexture(baseHex, seed = 1, style = 'moss') {
+  const key = `stone32_${baseHex}_${seed}_${style}`;
   if (cache.has(key)) return cache.get(key);
 
-  const tex = makePixelCanvas(16, (ctx) => {
-    const rand = seededRand(seed * 97);
+  const tex = makePixelCanvas(32, (ctx) => {
+    const rand = seededRand(seed * 131);
     ctx.fillStyle = baseHex;
-    ctx.fillRect(0, 0, 16, 16);
+    ctx.fillRect(0, 0, 32, 32);
 
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        const n = (rand() - 0.5) * 0.12;
+    // Fine stone grain
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 32; x++) {
+        const n = (rand() - 0.5) * 0.11;
         ctx.fillStyle = shiftColor(baseHex, n);
         ctx.fillRect(x, y, 1, 1);
       }
     }
 
-    // Brick seams
-    ctx.fillStyle = shiftColor(baseHex, -0.14);
-    ctx.fillRect(0, 7, 16, 1);
-    ctx.fillRect(0, 15, 16, 1);
-    ctx.fillRect(7, 0, 1, 7);
-    ctx.fillRect(15, 8, 1, 7);
+    // Staggered brick mortar lines (3 rows)
+    const rows = [0, 11, 22];
+    const mortar = shiftColor(baseHex, -0.17);
+    const bevelLight = shiftColor(baseHex, 0.1);
+    const bevelDark = shiftColor(baseHex, -0.09);
 
-    // Highlight edge
-    ctx.fillStyle = shiftColor(baseHex, 0.08);
-    ctx.fillRect(0, 0, 16, 1);
-    ctx.fillRect(0, 8, 16, 1);
+    rows.forEach((ry, idx) => {
+      const h = idx === 2 ? 10 : 11;
+      // Mortar bottom & top highlight
+      ctx.fillStyle = mortar;
+      ctx.fillRect(0, ry + h - 1, 32, 1);
+      ctx.fillStyle = bevelLight;
+      ctx.fillRect(0, ry, 32, 1);
+      ctx.fillStyle = bevelDark;
+      ctx.fillRect(0, ry + h - 2, 32, 1);
 
-    if (hasMoss) {
-      for (let i = 0; i < 18; i++) {
-        const mx = Math.floor(rand() * 16);
-        const my = Math.floor(rand() * 16);
-        ctx.fillStyle = rand() > 0.4 ? '#4a7a42' : '#355c32';
-        ctx.fillRect(mx, my, 1 + Math.floor(rand() * 2), 1);
+      const splits = idx % 2 === 0 ? [15, 31] : [7, 23];
+      splits.forEach((sx) => {
+        ctx.fillStyle = mortar;
+        ctx.fillRect(sx, ry, 1, h);
+        ctx.fillStyle = bevelLight;
+        ctx.fillRect((sx + 1) % 32, ry, 1, h - 1);
+      });
+    });
+
+    // Subtle chisel cracks
+    ctx.fillStyle = shiftColor(baseHex, -0.13);
+    for (let c = 0; c < 4; c++) {
+      let cx = Math.floor(rand() * 28) + 2;
+      let cy = Math.floor(rand() * 28) + 2;
+      for (let s = 0; s < 4; s++) {
+        ctx.fillRect(cx, cy, 1, 1);
+        cx += rand() > 0.5 ? 1 : 0;
+        cy += rand() > 0.5 ? 1 : -1;
+      }
+    }
+
+    // Biome-specific fine accents
+    if (style === 'moss') {
+      for (let i = 0; i < 38; i++) {
+        const mx = Math.floor(rand() * 30);
+        const my = Math.floor(rand() * 30);
+        ctx.fillStyle = rand() > 0.45 ? '#4c8543' : '#356130';
+        ctx.fillRect(mx, my, 1 + Math.floor(rand() * 3), 1 + Math.floor(rand() * 2));
+      }
+    } else if (style === 'redstone') {
+      for (let i = 0; i < 16; i++) {
+        const rx = Math.floor(rand() * 30);
+        const ry = Math.floor(rand() * 30);
+        ctx.fillStyle = rand() > 0.35 ? '#d93221' : '#ff6f3c';
+        ctx.fillRect(rx, ry, 2, 1);
+      }
+    } else if (style === 'obsidian') {
+      for (let i = 0; i < 20; i++) {
+        const ox = Math.floor(rand() * 30);
+        const oy = Math.floor(rand() * 30);
+        ctx.fillStyle = rand() > 0.4 ? '#6e47b8' : '#a882ff';
+        ctx.fillRect(ox, oy, 2, 1);
+      }
+    } else if (style === 'frost') {
+      for (let i = 0; i < 32; i++) {
+        const fx = Math.floor(rand() * 30);
+        const fy = Math.floor(rand() * 30);
+        ctx.fillStyle = rand() > 0.4 ? '#9ee7ff' : '#d6f6ff';
+        ctx.fillRect(fx, fy, 2, 1);
+      }
+    } else if (style === 'throne') {
+      // Gold trim inlays
+      ctx.fillStyle = '#d4a33b';
+      ctx.fillRect(0, 10, 32, 1);
+      for (let i = 0; i < 14; i++) {
+        const tx = Math.floor(rand() * 30);
+        const ty = Math.floor(rand() * 30);
+        ctx.fillStyle = rand() > 0.45 ? '#f5c242' : '#ff4526';
+        ctx.fillRect(tx, ty, 2, 1);
       }
     }
   });
@@ -75,64 +139,160 @@ export function getStoneTexture(baseHex, seed = 1, hasMoss = false) {
   return tex;
 }
 
+// High-detail 16x16 character / monster face texture
 export function getFaceTexture(skinHex, eyeColor = '#1c1816', hairHex = '#3b2416', style = 'hero') {
-  const key = `face_${skinHex}_${eyeColor}_${hairHex}_${style}`;
+  const key = `face16_${skinHex}_${eyeColor}_${hairHex}_${style}`;
   if (cache.has(key)) return cache.get(key);
 
-  const skinStr = typeof skinHex === 'number' ? `#${skinHex.toString(16).padStart(6, '0')}` : skinHex;
-  const hairStr = typeof hairHex === 'number' ? `#${hairHex.toString(16).padStart(6, '0')}` : hairHex;
+  const skinStr = hexStr(skinHex);
+  const hairStr = hexStr(hairHex);
 
-  const tex = makePixelCanvas(8, (ctx) => {
+  const tex = makePixelCanvas(16, (ctx) => {
     ctx.fillStyle = skinStr;
-    ctx.fillRect(0, 0, 8, 8);
+    ctx.fillRect(0, 0, 16, 16);
+
+    // Subtle cheek/forehead shading
+    ctx.fillStyle = shiftColor(skinStr, -0.05);
+    ctx.fillRect(0, 14, 16, 2);
+    ctx.fillRect(0, 0, 1, 16);
+    ctx.fillRect(15, 0, 1, 16);
 
     if (style === 'hero') {
+      // Layered hair bangs
       ctx.fillStyle = hairStr;
-      ctx.fillRect(0, 0, 8, 2);
-      ctx.fillRect(0, 2, 1, 2);
-      ctx.fillRect(7, 2, 1, 2);
-      // Eyes
+      ctx.fillRect(0, 0, 16, 4);
+      ctx.fillRect(0, 4, 2, 4);
+      ctx.fillRect(14, 4, 2, 4);
+      ctx.fillRect(3, 4, 3, 1);
+      ctx.fillStyle = shiftColor(hairStr, 0.12);
+      ctx.fillRect(2, 1, 12, 1);
+
+      // Expressive eyes with glint
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(1, 4, 2, 1);
-      ctx.fillRect(5, 4, 2, 1);
+      ctx.fillRect(2, 7, 4, 3);
+      ctx.fillRect(10, 7, 4, 3);
       ctx.fillStyle = eyeColor;
-      ctx.fillRect(2, 4, 1, 1);
-      ctx.fillRect(5, 4, 1, 1);
-      // Subtle nose/mouth
-      ctx.fillStyle = shiftColor(skinStr, -0.14);
-      ctx.fillRect(3, 6, 2, 1);
+      ctx.fillRect(4, 7, 2, 3);
+      ctx.fillRect(10, 7, 2, 3);
+      ctx.fillStyle = '#e8f8ff';
+      ctx.fillRect(4, 7, 1, 1);
+      ctx.fillRect(10, 7, 1, 1);
+
+      // Eyebrows
+      ctx.fillStyle = hairStr;
+      ctx.fillRect(2, 6, 4, 1);
+      ctx.fillRect(10, 6, 4, 1);
+
+      // Nose & determined expression
+      ctx.fillStyle = shiftColor(skinStr, -0.12);
+      ctx.fillRect(7, 10, 2, 1);
+      ctx.fillStyle = shiftColor(skinStr, -0.18);
+      ctx.fillRect(6, 12, 4, 1);
     } else if (style === 'zombie') {
-      ctx.fillStyle = shiftColor(skinStr, -0.1);
-      ctx.fillRect(0, 0, 8, 2);
-      ctx.fillStyle = '#182417';
-      ctx.fillRect(1, 3, 2, 2);
-      ctx.fillRect(5, 3, 2, 2);
-      ctx.fillStyle = '#253823';
-      ctx.fillRect(2, 6, 4, 1);
+      ctx.fillStyle = shiftColor(skinStr, -0.12);
+      ctx.fillRect(0, 0, 16, 4);
+      ctx.fillStyle = '#152114';
+      ctx.fillRect(2, 6, 4, 3);
+      ctx.fillRect(10, 6, 4, 3);
+      ctx.fillStyle = '#7eff57';
+      ctx.fillRect(3, 7, 2, 1);
+      ctx.fillRect(11, 7, 2, 1);
+      ctx.fillStyle = '#243822';
+      ctx.fillRect(4, 11, 8, 2);
+      ctx.fillStyle = '#758268';
+      ctx.fillRect(5, 11, 2, 1);
+      ctx.fillRect(9, 11, 2, 1);
     } else if (style === 'skeleton') {
-      ctx.fillStyle = '#23201d';
-      ctx.fillRect(1, 3, 2, 2);
-      ctx.fillRect(5, 3, 2, 2);
-      ctx.fillRect(3, 5, 2, 1);
-      ctx.fillRect(1, 6, 6, 1);
+      ctx.fillStyle = '#1f1c19';
+      ctx.fillRect(2, 6, 4, 4);
+      ctx.fillRect(10, 6, 4, 4);
+      ctx.fillRect(7, 10, 2, 2);
+      ctx.fillRect(3, 13, 10, 2);
+      ctx.fillStyle = '#d9d4c7';
+      ctx.fillRect(5, 13, 1, 2);
+      ctx.fillRect(8, 13, 1, 2);
+      ctx.fillRect(11, 13, 1, 2);
     } else if (style === 'boomer') {
-      ctx.fillStyle = '#141c13';
-      ctx.fillRect(1, 2, 2, 2);
-      ctx.fillRect(5, 2, 2, 2);
-      ctx.fillRect(3, 4, 2, 2);
-      ctx.fillRect(2, 5, 1, 2);
-      ctx.fillRect(5, 5, 1, 2);
+      ctx.fillStyle = shiftColor(skinStr, 0.08);
+      ctx.fillRect(1, 1, 3, 3);
+      ctx.fillRect(12, 2, 3, 2);
+      ctx.fillStyle = '#101a0f';
+      ctx.fillRect(2, 4, 4, 4);
+      ctx.fillRect(10, 4, 4, 4);
+      ctx.fillRect(6, 8, 4, 4);
+      ctx.fillRect(4, 10, 2, 4);
+      ctx.fillRect(10, 10, 2, 4);
     } else if (style === 'boss') {
-      ctx.fillStyle = '#262322';
-      ctx.fillRect(0, 2, 8, 2);
-      ctx.fillStyle = '#ff441f';
-      ctx.fillRect(1, 3, 2, 1);
-      ctx.fillRect(5, 3, 2, 1);
-      ctx.fillStyle = '#ffb84d';
-      ctx.fillRect(2, 3, 1, 1);
-      ctx.fillRect(5, 3, 1, 1);
-      ctx.fillStyle = '#ff3b1f';
-      ctx.fillRect(2, 6, 4, 1);
+      ctx.fillStyle = '#292524';
+      ctx.fillRect(0, 4, 16, 4);
+      ctx.fillStyle = '#ff3819';
+      ctx.fillRect(2, 6, 4, 2);
+      ctx.fillRect(10, 6, 4, 2);
+      ctx.fillStyle = '#ffdf75';
+      ctx.fillRect(3, 6, 2, 1);
+      ctx.fillRect(11, 6, 2, 1);
+      ctx.fillStyle = '#ff4929';
+      ctx.fillRect(4, 11, 8, 2);
+      ctx.fillStyle = '#211c1b';
+      ctx.fillRect(6, 11, 1, 2);
+      ctx.fillRect(9, 11, 1, 2);
+    }
+  });
+
+  cache.set(key, tex);
+  return tex;
+}
+
+// Detailed 16x16 chestplate texture matching armor style
+export function getArmorTexture(armorColor, trimColor, style = 'tunic') {
+  const key = `armor_${armorColor}_${trimColor}_${style}`;
+  if (cache.has(key)) return cache.get(key);
+
+  const mainStr = hexStr(armorColor);
+  const trimStr = hexStr(trimColor);
+
+  const tex = makePixelCanvas(16, (ctx) => {
+    ctx.fillStyle = mainStr;
+    ctx.fillRect(0, 0, 16, 16);
+
+    // Side shading
+    ctx.fillStyle = shiftColor(mainStr, -0.12);
+    ctx.fillRect(0, 0, 2, 16);
+    ctx.fillRect(14, 0, 2, 16);
+
+    if (style === 'plate' || style === 'dragon') {
+      // Segmented chest plates & emblem
+      ctx.fillStyle = shiftColor(mainStr, 0.14);
+      ctx.fillRect(3, 2, 10, 4);
+      ctx.fillStyle = shiftColor(mainStr, -0.15);
+      ctx.fillRect(3, 6, 10, 1);
+      ctx.fillRect(3, 10, 10, 1);
+      // Trim V-crest
+      ctx.fillStyle = trimStr;
+      ctx.fillRect(6, 2, 4, 2);
+      ctx.fillRect(7, 4, 2, 5);
+      ctx.fillRect(0, 11, 16, 2);
+      ctx.fillStyle = '#fff0b0';
+      ctx.fillRect(7, 11, 2, 2);
+    } else if (style === 'robe') {
+      // Arcane robe sash & frost runes
+      ctx.fillStyle = trimStr;
+      ctx.fillRect(6, 0, 4, 16);
+      ctx.fillStyle = '#d9f8ff';
+      ctx.fillRect(7, 3, 2, 2);
+      ctx.fillRect(7, 8, 2, 2);
+      ctx.fillStyle = shiftColor(mainStr, -0.15);
+      ctx.fillRect(0, 11, 16, 2);
+    } else {
+      // Tunic leather straps & buckle
+      ctx.fillStyle = trimStr;
+      ctx.fillRect(3, 0, 2, 12);
+      ctx.fillRect(11, 0, 2, 12);
+      ctx.fillRect(0, 11, 16, 3);
+      ctx.fillStyle = '#f2c84b';
+      ctx.fillRect(6, 11, 4, 3);
+      ctx.fillStyle = '#5c4119';
+      ctx.fillRect(7, 12, 2, 1);
     }
   });
 
@@ -141,23 +301,29 @@ export function getFaceTexture(skinHex, eyeColor = '#1c1816', hairHex = '#3b2416
 }
 
 export function getChestTexture() {
-  if (cache.has('chest')) return cache.get('chest');
-  const tex = makePixelCanvas(16, (ctx) => {
-    ctx.fillStyle = '#8b572a';
-    ctx.fillRect(0, 0, 16, 16);
-    ctx.fillStyle = '#6b401b';
-    ctx.fillRect(0, 0, 16, 2);
-    ctx.fillRect(0, 14, 16, 2);
-    ctx.fillRect(0, 0, 2, 16);
-    ctx.fillRect(14, 0, 2, 16);
+  if (cache.has('chest32')) return cache.get('chest32');
+  const tex = makePixelCanvas(32, (ctx) => {
+    ctx.fillStyle = '#8f592c';
+    ctx.fillRect(0, 0, 32, 32);
+    // Plank lines
+    ctx.fillStyle = '#73441e';
+    for (let y = 4; y < 32; y += 6) ctx.fillRect(0, y, 32, 1);
+    // Iron framing
+    ctx.fillStyle = '#474c52';
+    ctx.fillRect(0, 0, 32, 3);
+    ctx.fillRect(0, 29, 32, 3);
+    ctx.fillRect(0, 0, 3, 32);
+    ctx.fillRect(29, 0, 3, 32);
     ctx.fillStyle = '#241c18';
-    ctx.fillRect(0, 6, 16, 2);
-    // Gold lock
-    ctx.fillStyle = '#f5c242';
-    ctx.fillRect(6, 5, 4, 5);
-    ctx.fillStyle = '#c48d1d';
-    ctx.fillRect(7, 8, 2, 2);
+    ctx.fillRect(0, 13, 32, 3);
+    // Gold lock plate
+    ctx.fillStyle = '#f7c845';
+    ctx.fillRect(12, 10, 8, 10);
+    ctx.fillStyle = '#ffea94';
+    ctx.fillRect(13, 11, 6, 2);
+    ctx.fillStyle = '#5e3d0a';
+    ctx.fillRect(15, 15, 2, 3);
   });
-  cache.set('chest', tex);
+  cache.set('chest32', tex);
   return tex;
 }
