@@ -24,10 +24,12 @@ import {
   forgeUpgradeItem,
   getEquippedItem,
   getForgeInfo,
+  getRerollInfo,
   getShopBoxPrices,
   getTemplate,
   importSaveCode,
   meetsLootFilter,
+  rerollItemEnchants,
   salvageItem,
   upgradeItemEnchant,
   writeLocalSave,
@@ -771,13 +773,16 @@ export class UIManager {
     const stats = computePlayerStats(save);
     const activeDiffId = this.actions.getDifficulty?.() || save.difficulty || 'normal';
     const activeDiff = getDifficultyConfig(activeDiffId);
-    const masteryHtml = stats.gearMasteryPct > 0 ? `<span>🔥 難度精通 <strong>+${stats.gearMasteryPct}%</strong></span>` : '';
+    const masteryHtml = stats.gearMasteryPct > 0 ? `<span>🔥 精通 <strong>+${stats.gearMasteryPct}%</strong></span>` : '';
+    const dodgeHtml = stats.dodgeChance > 0 ? `<span>👻 閃避 <strong>${Math.round(stats.dodgeChance * 100)}%</strong></span>` : '';
     this.el.bagStats.innerHTML = `
       <span>⚔️ 近戰 <strong>${formatNum(stats.meleeDamage)}</strong></span>
       <span>🏹 遠程 <strong>${formatNum(stats.bowDamage)}</strong></span>
+      <span>🌪️ 攻速 <strong>${stats.attackSpeed.toFixed(2)}x</strong></span>
       <span>❤️ 血量 <strong>${formatNum(stats.maxHp)}</strong></span>
       <span>🛡️ 減傷 <strong>${Math.round(stats.damageReduction * 100)}%</strong></span>
-      <span>💥 暴擊 <strong>${Math.round(stats.critChance * 100)}%</strong></span>
+      <span>💥 暴擊 <strong>${Math.round(stats.critChance * 100)}% (${Math.round((stats.critMult || 2.15) * 100)}%)</strong></span>
+      ${dodgeHtml}
       ${masteryHtml}
       <span>💎 <strong>${formatNum(save.emeralds)}</strong></span>
       <span>✨ <strong>${save.enchantPoints}</strong></span>
@@ -1084,6 +1089,7 @@ export class UIManager {
         const rarity = RARITIES[item.rarity] || RARITIES.common;
         const itemDiff = getDifficultyConfig(item.diffId || 'normal');
         const { gain: forgeGain, cost: forgeCost } = getForgeInfo(item);
+        const { cost: rerollCost } = getRerollInfo(item);
         const wTmpl = item.slot === 'weapon' ? getTemplate('weapon', item.templateId) : null;
         const catDef = wTmpl ? WEAPON_CATEGORIES[wTmpl.category] : null;
         const diffTag =
@@ -1104,9 +1110,16 @@ export class UIManager {
             if (!def) return '';
             const nextCost = e.tier + 1;
             const stars = e.tier > 0 ? '★'.repeat(e.tier) : '未啟動';
+            const valIdx = Math.max(0, e.tier - 1);
+            const rawVal = def.values[valIdx];
+            const valLabel =
+              e.id === 'piercing_arrow'
+                ? `+${rawVal}貫穿`
+                : `${rawVal < 0.05 ? (rawVal * 100).toFixed(1) : Math.round(rawVal * 100)}%`;
+            const activeHint = e.tier > 0 ? ` · ${valLabel}` : ` · 下階${valLabel}`;
             return `
               <div class="ench-row" title="${def.desc}">
-                <span>${def.icon} ${def.name} <small>(${stars})</small></span>
+                <span>${def.icon} ${def.name} <small>(${stars}${activeHint})</small></span>
                 <button class="ench-btn" type="button" data-ench-item="${item.id}" data-ench-idx="${idx}" ${
                   e.tier >= 3 || save.enchantPoints < nextCost ? 'disabled' : ''
                 }>
@@ -1133,6 +1146,9 @@ export class UIManager {
               }
               <button class="secondary-btn sm" type="button" data-forge-id="${item.id}">
                 🔨 強化+${formatNum(forgeGain)} (${formatNum(forgeCost)}💎)
+              </button>
+              <button class="ghost-btn sm" type="button" data-reroll-id="${item.id}">
+                🎲 洗詞條 (${formatNum(rerollCost)}💎)
               </button>
               ${
                 isEq
@@ -1180,6 +1196,21 @@ export class UIManager {
           this.actions.onEquipmentChanged();
           this.renderBag(save);
           this.toast(`鐵匠強化完成，力量 +${formatNum(res.gain)}！`, 'good');
+        } else {
+          this.toast(res.reason, 'warn');
+        }
+      });
+    });
+
+    this.el.bagContent.querySelectorAll('[data-reroll-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = rerollItemEnchants(save, btn.dataset.rerollId);
+        if (res.ok) {
+          sfx.loot('rare');
+          this.actions.onEquipmentChanged();
+          this.renderBag(save);
+          const refTxt = res.refundPts > 0 ? `（返還 ${res.refundPts}✨）` : '';
+          this.toast(`🎲 已重新隨機洗出全新附魔詞條${refTxt}！`, 'good');
         } else {
           this.toast(res.reason, 'warn');
         }

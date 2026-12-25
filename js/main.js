@@ -864,21 +864,32 @@ class VoxelDungeonsGame {
         meleeDamage: Math.max(10, Math.min(1e12, Number(st.meleeDamage) || 28)),
         bowDamage: Math.max(8, Math.min(1e12, Number(st.bowDamage) || 22)),
         maxHp: Math.max(80, Math.min(1e12, Number(st.maxHp) || 220)),
-        damageReduction: Math.max(0, Math.min(0.76, Number(st.damageReduction) || 0.1)),
-        moveSpeed: Math.max(4, Math.min(10.5, Number(st.moveSpeed) || 6.35)),
-        cdr: Math.max(0, Math.min(0.52, Number(st.cdr) || 0)),
-        emeraldBonus: Math.max(0, Math.min(1.5, Number(st.emeraldBonus) || 0)),
-        attackSpeed: Math.max(0.6, Math.min(2.2, Number(st.attackSpeed) || 1.0)),
-        attackRange: Math.max(1.8, Math.min(3.6, Number(st.attackRange) || 2.55)),
-        attackArc: Math.max(1.0, Math.min(2.4, Number(st.attackArc) || 1.5)),
-        bowCooldown: Math.max(0.24, Math.min(1.0, Number(st.bowCooldown) || 0.46)),
+        damageReduction: Math.max(0, Math.min(0.8, Number(st.damageReduction) || 0.1)),
+        moveSpeed: Math.max(4, Math.min(12.0, Number(st.moveSpeed) || 6.35)),
+        cdr: Math.max(0, Math.min(0.62, Number(st.cdr) || 0)),
+        emeraldBonus: Math.max(0, Math.min(2.0, Number(st.emeraldBonus) || 0)),
+        attackSpeed: Math.max(0.6, Math.min(3.6, Number(st.attackSpeed) || 1.0)),
+        attackRange: Math.max(1.8, Math.min(5.2, Number(st.attackRange) || 2.55)),
+        attackArc: Math.max(1.0, Math.min(6.0, Number(st.attackArc) || 1.5)),
+        bowCooldown: Math.max(0.14, Math.min(1.0, Number(st.bowCooldown) || 0.46)),
         bowSpeed: Math.max(16, Math.min(36, Number(st.bowSpeed) || 24)),
-        leech: Math.max(0, Math.min(0.18, Number(st.leech) || 0)),
-        critChance: Math.max(0, Math.min(0.75, Number(st.critChance) || 0)),
-        lightningMult: Math.max(0, Math.min(1.2, Number(st.lightningMult) || 0)),
-        multishotChance: Math.max(0, Math.min(0.75, Number(st.multishotChance) || 0)),
-        swiftfootBonus: Math.max(0, Math.min(0.6, Number(st.swiftfootBonus) || 0)),
-        thornsRatio: Math.max(0, Math.min(1.0, Number(st.thornsRatio) || 0)),
+        leech: Math.max(0, Math.min(0.35, Number(st.leech) || 0)),
+        lifestealHit: Math.max(0, Math.min(0.14, Number(st.lifestealHit) || 0)),
+        critChance: Math.max(0, Math.min(0.88, Number(st.critChance) || 0)),
+        critMult: Math.max(1.5, Math.min(5.5, Number(st.critMult) || 2.15)),
+        lightningMult: Math.max(0, Math.min(2.5, Number(st.lightningMult) || 0)),
+        giantSlayer: Math.max(0, Math.min(2.0, Number(st.giantSlayer) || 0)),
+        frostBite: Math.max(0, Math.min(1.5, Number(st.frostBite) || 0)),
+        executeBonus: Math.max(0, Math.min(2.5, Number(st.executeBonus) || 0)),
+        berserkFury: Math.max(0, Math.min(2.5, Number(st.berserkFury) || 0)),
+        arrowPierce: Math.max(0, Math.min(6, Math.round(Number(st.arrowPierce) || 0))),
+        dodgeChance: Math.max(0, Math.min(0.6, Number(st.dodgeChance) || 0)),
+        regenPerSec: Math.max(0, Math.min(0.1, Number(st.regenPerSec) || 0)),
+        rollCdr: Math.max(0, Math.min(0.65, Number(st.rollCdr) || 0)),
+        potionBarrier: Math.max(0, Math.min(1.5, Number(st.potionBarrier) || 0)),
+        multishotChance: Math.max(0, Math.min(0.95, Number(st.multishotChance) || 0)),
+        swiftfootBonus: Math.max(0, Math.min(1.0, Number(st.swiftfootBonus) || 0)),
+        thornsRatio: Math.max(0, Math.min(2.0, Number(st.thornsRatio) || 0)),
         weaponTemplateId: profile?.weaponTemplateId || 'iron_sword',
         weaponRarity: profile?.weaponRarity || 'common',
         bowTemplateId: profile?.bowTemplateId || 'short_bow',
@@ -1220,7 +1231,7 @@ class VoxelDungeonsGame {
 
     if (action === 'roll') {
       if (me.rollCd > 0 || me.rollTimer > 0) return;
-      me.rollCd = 1.55;
+      me.rollCd = Math.max(0.55, 1.55 * (1 - (me.stats.rollCdr || 0)));
       me.rollTimer = 0.28;
       me.afterimageTick = 0;
       me.invulnTimer = 0.36;
@@ -1324,9 +1335,15 @@ class VoxelDungeonsGame {
 
   _executeAction(player, action, payload = {}) {
     if (action === 'potion') {
-      const heal = Math.round(player.maxHp * 0.62);
+      const barrierBonus = player.stats.potionBarrier || 0;
+      const heal = Math.round(player.maxHp * 0.62 * (1 + barrierBonus));
       player.hp = Math.min(player.maxHp, player.hp + heal);
-      this._broadcastAndShowDmg(player.x, player.z, `+${heal}`, 'heal');
+      if (barrierBonus > 0) {
+        player.elixirTimer = Math.max(player.elixirTimer || 0, 4.0);
+        this._broadcastAndShowDmg(player.x, player.z, `🛡️+${formatNum(heal)}`, 'heal');
+      } else {
+        this._broadcastAndShowDmg(player.x, player.z, `+${formatNum(heal)}`, 'heal');
+      }
       return;
     }
 
@@ -1546,7 +1563,8 @@ class VoxelDungeonsGame {
         if (fullCircle || linearHit || angle <= player.stats.attackArc * 0.74 || dist < 1.3) {
           const isCrit = player.guaranteedCrit || Math.random() < player.stats.critChance;
           if (player.guaranteedCrit) player.guaranteedCrit = false;
-          const dmg = Math.round(player.stats.meleeDamage * comboMult * elixirMult * (isCrit ? 2.2 : 1.0));
+          const critMult = player.stats.critMult || 2.15;
+          const dmg = Math.round(player.stats.meleeDamage * comboMult * elixirMult * (isCrit ? critMult : 1.0));
           this._damageEnemy(en, dmg, player, isCrit, nx, nz, isFinisher ? heavyKb * 1.4 : heavyKb);
 
           if (player.stats.lightningMult > 0 && Math.random() < 0.3) {
@@ -1563,6 +1581,7 @@ class VoxelDungeonsGame {
       player.bowAnimTimer = 0.24;
       const multishot = Math.random() < player.stats.multishotChance;
       const angles = multishot ? [rotY - 0.17, rotY, rotY + 0.17] : [rotY];
+      const arrowPierce = 1 + (player.stats.arrowPierce || 0);
 
       sfx.bow();
       angles.forEach((ang) => {
@@ -1578,7 +1597,9 @@ class VoxelDungeonsGame {
           damage: Math.round(player.stats.bowDamage * (player.elixirTimer > 0 ? 1.25 : 1.0)),
           ownerId: player.id,
           isEnemy: false,
-          life: 1.1,
+          pierce: arrowPierce,
+          hitIds: new Set(),
+          life: 1.15,
         });
         this.net.broadcast({ type: 'event', kind: 'arrow', x: sx, z: sz, vx, vz, enemy: false });
       });
@@ -1601,8 +1622,35 @@ class VoxelDungeonsGame {
   _damageEnemy(enemy, dmg, attacker, isCrit, dirX, dirZ, knockback, clsOverride = '') {
     if (enemy.hp <= 0) return;
     const cfg = ENEMY_TYPES[enemy.type] || ENEMY_TYPES.zombie;
+
+    // Apply attacker offensive enchantment multipliers (Giant Slayer, Execute, Berserk Fury, Frost Bite)
+    let boostedDmg = dmg;
+    let frostProc = false;
+    if (attacker?.stats) {
+      const st = attacker.stats;
+      if (st.giantSlayer > 0 && (enemy.isBoss || enemy.isElite)) {
+        boostedDmg *= 1 + st.giantSlayer;
+      }
+      if (st.executeBonus > 0 && enemy.hp / Math.max(1, enemy.maxHp) <= 0.35) {
+        boostedDmg *= 1 + st.executeBonus;
+      }
+      if (st.berserkFury > 0 && attacker.maxHp > 0) {
+        const missingRatio = Math.max(0, Math.min(1, 1 - attacker.hp / attacker.maxHp));
+        boostedDmg *= 1 + st.berserkFury * missingRatio;
+      }
+      if (st.frostBite > 0) {
+        boostedDmg *= 1 + st.frostBite;
+        enemy.chillTimer = Math.max(enemy.chillTimer || 0, enemy.isBoss ? 1.4 : 2.5);
+        frostProc = true;
+      }
+      if (st.lifestealHit > 0 && !attacker.dead && attacker.hp < attacker.maxHp) {
+        const hitHeal = Math.max(1, Math.round(attacker.maxHp * st.lifestealHit));
+        attacker.hp = Math.min(attacker.maxHp, attacker.hp + hitHeal);
+      }
+    }
+
     const armorRed = enemy.armorReduction ?? cfg.armorReduction ?? 0;
-    const mitigated = armorRed > 0 ? Math.max(2, Math.round(dmg * (1 - armorRed))) : dmg;
+    const mitigated = armorRed > 0 ? Math.max(2, Math.round(boostedDmg * (1 - armorRed))) : Math.round(boostedDmg);
     enemy.hp -= mitigated;
     enemy.aggro = true;
     enemy.flashTimer = 0.13;
@@ -1612,7 +1660,7 @@ class VoxelDungeonsGame {
       moveWithSlide(this.dungeon, enemy, dirX * knockback * kbMult, dirZ * knockback * kbMult, enemy.radius);
     }
 
-    const cls = clsOverride || (isCrit ? 'crit' : '');
+    const cls = clsOverride || (isCrit ? 'crit' : frostProc ? 'frost' : '');
     const dmgTxt = formatNum(mitigated);
     const label = cfg.armorReduction ? `🛡️${dmgTxt}${isCrit ? '!' : ''}` : isCrit ? `${dmgTxt}!` : `${dmgTxt}`;
     this._broadcastAndShowDmg(enemy.x, enemy.z, label, cls);
@@ -1860,6 +1908,12 @@ class VoxelDungeonsGame {
 
   _damagePlayer(player, rawDmg, sourceEnemy = null) {
     if (player.dead || player.invulnTimer > 0) return;
+    if ((player.stats.dodgeChance || 0) > 0 && Math.random() < player.stats.dodgeChance) {
+      player.invulnTimer = 0.28;
+      this._broadcastAndShowDmg(player.x, player.z, '👻 閃避!', 'loot');
+      if (player.isLocal) sfx.roll();
+      return;
+    }
     const elixirRed = player.elixirTimer > 0 ? 0.4 : 0;
     const totalRed = Math.min(0.84, (player.stats.damageReduction || 0) + elixirRed);
     const finalDmg = Math.max(2, Math.round(rawDmg * (1 - totalRed)));
@@ -2033,8 +2087,16 @@ class VoxelDungeonsGame {
   _updateAuthoritativeWorld(dt) {
     const alivePlayers = [...this.players.values()].filter((p) => !p.dead);
 
-    // Lava hazard burn check (rolling dashes safely over lava!)
+    // Lava hazard burn check & passive Life Regen Aura (regen_aura enchantment)
     for (const p of alivePlayers) {
+      if ((p.stats.regenPerSec || 0) > 0 && p.hp < p.maxHp) {
+        p.regenTick = (p.regenTick || 0) + dt;
+        if (p.regenTick >= 1.0) {
+          p.regenTick -= 1.0;
+          const rHeal = Math.max(1, Math.round(p.maxHp * p.stats.regenPerSec));
+          p.hp = Math.min(p.maxHp, p.hp + rHeal);
+        }
+      }
       p.lavaTick = Math.max(0, (p.lavaTick || 0) - dt);
       if (getTerrainAt(this.dungeon, p.x, p.z) === 4 && p.rollTimer <= 0 && p.lavaTick <= 0) {
         p.lavaTick = 0.65;
@@ -2338,6 +2400,7 @@ class VoxelDungeonsGame {
       en.attackCd = Math.max(0, en.attackCd - dt);
       en.skillCd = Math.max(0, (en.skillCd || 0) - dt);
       en.freezeTimer = Math.max(0, en.freezeTimer - dt);
+      en.chillTimer = Math.max(0, (en.chillTimer || 0) - dt);
 
       let target = null;
       let bestDist = Infinity;
@@ -2368,7 +2431,8 @@ class VoxelDungeonsGame {
         const dz = target.z - en.z;
         const dist = bestDist || 0.001;
         en.rotY = lerpAngle(en.rotY, Math.atan2(dx, dz), dt * 10);
-        const effSpeed = en.speed * (!en.isBoss && getTerrainAt(this.dungeon, en.x, en.z) === 6 ? 0.68 : 1.0);
+        const chillFactor = (en.chillTimer || 0) > 0 ? 0.68 : 1.0;
+        const effSpeed = en.speed * chillFactor * (!en.isBoss && getTerrainAt(this.dungeon, en.x, en.z) === 6 ? 0.68 : 1.0);
 
         if (cfg.exploder) {
           if (dist < cfg.attackRange || en.fuseTimer > 0) {
@@ -2928,7 +2992,8 @@ class VoxelDungeonsGame {
             if (Math.hypot(en.x - pr.x, en.z - pr.z) < en.radius + 0.52) {
               const isCrit = owner && (owner.guaranteedCrit || Math.random() < (owner.stats.critChance || 0));
               if (owner?.guaranteedCrit) owner.guaranteedCrit = false;
-              const dmg = Math.round(pr.damage * (isCrit ? 2.0 : 1.0));
+              const pCritMult = owner?.stats?.critMult || 2.15;
+              const dmg = Math.round(pr.damage * (isCrit ? pCritMult : 1.0));
               const len = Math.hypot(pr.vx, pr.vz) || 1;
               this._damageEnemy(en, dmg, owner, isCrit, pr.vx / len, pr.vz / len, pr.isShuriken ? 0.25 : 0.35);
 

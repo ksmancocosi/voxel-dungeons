@@ -49,9 +49,15 @@ export function getTemplate(slot, templateId) {
 }
 
 export function rollEnchantmentsForSlot(slot, count = 2) {
-  const pool = Object.values(ENCHANTMENTS).filter((e) => e.slot === slot);
-  const shuffled = [...pool].sort(() => Math.random() - 0.5);
-  return shuffled.slice(0, Math.min(count, shuffled.length)).map((e) => ({
+  const pool = Object.values(ENCHANTMENTS).filter((e) =>
+    Array.isArray(e.slots) ? e.slots.includes(slot) : e.slot === slot
+  );
+  // True unbiased Fisher-Yates shuffle so every drop rolls genuinely diverse affixes
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, Math.min(count, pool.length)).map((e) => ({
     id: e.id,
     tier: 0,
   }));
@@ -403,6 +409,14 @@ export function getEnchantValue(item, enchantId) {
   return ENCHANTMENTS[enchantId]?.values[found.tier - 1] || 0;
 }
 
+export function sumEnchantAcrossGear(items, enchantId) {
+  let total = 0;
+  for (const it of items) {
+    if (it) total += getEnchantValue(it, enchantId);
+  }
+  return total;
+}
+
 export function computePlayerStats(save, clampForCoop = false) {
   const weapon = getEquippedItem(save, 'weapon');
   const bow = getEquippedItem(save, 'bow');
@@ -427,20 +441,42 @@ export function computePlayerStats(save, clampForCoop = false) {
   const rP = clampP(ring?.power, 10);
   const level = clampForCoop ? Math.min(200, save.level || 1) : save.level || 1;
 
-  // Difficulty-tier gear mastery: equipping Hard / Hell / Hell 1-10 gear amplifies overall combat effectiveness!
+  // Difficulty-tier gear mastery & cross-slot enchantment aggregation across all 6 equipped slots!
   const equippedArr = [weapon, bow, helmet, armor, offhand, ring];
   const avgMastery =
     equippedArr.reduce((sum, it) => sum + (getDifficultyConfig(it?.diffId).gearMastery || 0), 0) / 6;
 
-  const sharpBonus = getEnchantValue(weapon, 'sharpness');
-  const ricochetBonus = getEnchantValue(bow, 'ricochet');
-  const protBonus = getEnchantValue(armor, 'protection');
-  const wisdomBonus = getEnchantValue(helmet, 'wisdom');
-  const focusBonus = getEnchantValue(helmet, 'focus');
-  const bulwarkBonus = getEnchantValue(offhand, 'bulwark');
-  const surgeBonus = getEnchantValue(offhand, 'spellsurge');
-  const fortuneBonus = getEnchantValue(ring, 'fortune');
-  const ferocityBonus = getEnchantValue(ring, 'ferocity');
+  const sharpBonus = sumEnchantAcrossGear(equippedArr, 'sharpness');
+  const attackSpeedBonus = sumEnchantAcrossGear(equippedArr, 'attack_speed');
+  const critBonus = sumEnchantAcrossGear(equippedArr, 'crit');
+  const critDmgBonus = sumEnchantAcrossGear(equippedArr, 'crit_dmg');
+  const leechBonus = sumEnchantAcrossGear(equippedArr, 'leech');
+  const lifestealHit = Math.min(0.12, sumEnchantAcrossGear(equippedArr, 'lifesteal_hit'));
+  const lightningMult = sumEnchantAcrossGear(equippedArr, 'lightning');
+  const giantSlayer = sumEnchantAcrossGear(equippedArr, 'giant_slayer');
+  const frostBite = sumEnchantAcrossGear(equippedArr, 'frost_bite');
+  const reachBonus = sumEnchantAcrossGear(equippedArr, 'reach_master');
+  const executeBonus = sumEnchantAcrossGear(equippedArr, 'execute');
+  const berserkFury = sumEnchantAcrossGear(equippedArr, 'berserk_fury');
+  const ricochetBonus = sumEnchantAcrossGear(equippedArr, 'ricochet');
+  const rapidDraw = Math.min(0.55, sumEnchantAcrossGear(equippedArr, 'rapid_draw'));
+  const arrowPierce = Math.min(5, Math.round(sumEnchantAcrossGear(equippedArr, 'piercing_arrow')));
+  const multishotChance = Math.min(0.95, sumEnchantAcrossGear(equippedArr, 'multishot'));
+  const protBonus = sumEnchantAcrossGear(equippedArr, 'protection');
+  const bulwarkBonus = sumEnchantAcrossGear(equippedArr, 'bulwark');
+  const vitalityBonus = sumEnchantAcrossGear(equippedArr, 'vitality');
+  const wisdomBonus = sumEnchantAcrossGear(equippedArr, 'wisdom');
+  const dodgeChance = Math.min(0.55, sumEnchantAcrossGear(equippedArr, 'dodge_master'));
+  const regenPerSec = Math.min(0.08, sumEnchantAcrossGear(equippedArr, 'regen_aura'));
+  const swiftfootBonus = sumEnchantAcrossGear(equippedArr, 'swiftfoot');
+  const hasteMoveBonus = sumEnchantAcrossGear(equippedArr, 'haste_move');
+  const thornsRatio = sumEnchantAcrossGear(equippedArr, 'thorns');
+  const focusBonus = sumEnchantAcrossGear(equippedArr, 'focus');
+  const rollCdr = Math.min(0.6, sumEnchantAcrossGear(equippedArr, 'roll_master'));
+  const potionBarrier = sumEnchantAcrossGear(equippedArr, 'potion_barrier');
+  const surgeBonus = sumEnchantAcrossGear(equippedArr, 'spellsurge');
+  const fortuneBonus = sumEnchantAcrossGear(equippedArr, 'fortune');
+  const ferocityBonus = sumEnchantAcrossGear(equippedArr, 'ferocity');
 
   const globalDmgMult = (1 + (oTmpl.damageBonus || 0) + (rTmpl.damageBonus || 0) + surgeBonus) * (1 + avgMastery);
   const meleeDamage = Math.round((wTmpl.baseDamage + wP * 1.25 + level * 1.6) * (1 + sharpBonus) * globalDmgMult);
@@ -454,10 +490,10 @@ export function computePlayerStats(save, clampForCoop = false) {
       (aP * 4.2 + hP * 1.6 + oP * 1.4 + rP * 1.0) +
       level * 10) *
     (1 + avgMastery * 0.75);
-  const maxHp = Math.round(rawHp * (1 + wisdomBonus));
+  const maxHp = Math.round(rawHp * (1 + wisdomBonus + vitalityBonus));
 
   const damageReduction = Math.min(
-    0.74,
+    0.78,
     (aTmpl.damageReduction || 0) +
       (hTmpl.damageReduction || 0) +
       (oTmpl.damageReduction || 0) +
@@ -466,16 +502,17 @@ export function computePlayerStats(save, clampForCoop = false) {
       Math.min(0.12, avgMastery * 0.18)
   );
 
-  const moveSpeed = 6.35 * (1 + (aTmpl.moveBonus || 0) + (rTmpl.moveBonus || 0));
-  const cdr = Math.min(0.5, (hTmpl.cdr || 0) + (oTmpl.cdr || 0) + focusBonus);
+  const moveSpeed = Math.min(11.5, 6.35 * (1 + (aTmpl.moveBonus || 0) + (rTmpl.moveBonus || 0) + hasteMoveBonus));
+  const cdr = Math.min(0.6, (hTmpl.cdr || 0) + (oTmpl.cdr || 0) + focusBonus);
   const critChance = Math.min(
-    0.72,
-    getEnchantValue(weapon, 'crit') +
-      (hTmpl.critBonus || 0) +
-      (rTmpl.critBonus || 0) +
-      ferocityBonus +
-      Math.min(0.12, avgMastery * 0.16)
+    0.85,
+    critBonus + (hTmpl.critBonus || 0) + (rTmpl.critBonus || 0) + ferocityBonus + Math.min(0.12, avgMastery * 0.16)
   );
+  const critMult = 2.15 + critDmgBonus;
+  const attackSpeed = Math.min(3.4, (wTmpl.attackSpeed || 1.0) * (1 + attackSpeedBonus));
+  const attackRange = (wTmpl.range || 2.55) * (1 + reachBonus);
+  const attackArc = Math.min(Math.PI * 1.9, (wTmpl.arc || 1.45) * (1 + reachBonus * 0.65));
+  const bowCooldown = Math.max(0.14, (bTmpl.cooldown || 0.46) * (1 - rapidDraw));
 
   return {
     meleeDamage,
@@ -485,17 +522,28 @@ export function computePlayerStats(save, clampForCoop = false) {
     moveSpeed,
     cdr,
     emeraldBonus: (rTmpl.emeraldBonus || 0) + fortuneBonus,
-    attackSpeed: wTmpl.attackSpeed || 1.0,
-    attackRange: wTmpl.range || 2.55,
-    attackArc: wTmpl.arc || 1.45,
-    bowCooldown: bTmpl.cooldown || 0.46,
+    attackSpeed,
+    attackRange,
+    attackArc,
+    bowCooldown,
     bowSpeed: bTmpl.speed || 24,
-    leech: getEnchantValue(weapon, 'leech'),
+    leech: Math.min(0.32, leechBonus),
+    lifestealHit,
     critChance,
-    lightningMult: getEnchantValue(weapon, 'lightning'),
-    multishotChance: getEnchantValue(bow, 'multishot'),
-    swiftfootBonus: getEnchantValue(armor, 'swiftfoot'),
-    thornsRatio: getEnchantValue(armor, 'thorns'),
+    critMult,
+    lightningMult,
+    giantSlayer,
+    frostBite,
+    executeBonus,
+    berserkFury,
+    arrowPierce,
+    dodgeChance,
+    regenPerSec,
+    rollCdr,
+    potionBarrier,
+    multishotChance,
+    swiftfootBonus,
+    thornsRatio,
     weaponTemplateId: wTmpl.templateId,
     weaponStyle: wTmpl.style || 'sword',
     weaponCategory: wTmpl.category || 'sword',
@@ -537,6 +585,54 @@ export function upgradeItemEnchant(save, itemId, enchantIdx) {
   ench.tier += 1;
   writeLocalSave(save);
   return { ok: true, cost };
+}
+
+export function getRerollInfo(item) {
+  const diff = getDifficultyConfig(item?.diffId || 'normal');
+  const rMult = RARITIES[item?.rarity]?.sellMult || 1;
+  const cost = Math.round((24 + Math.pow(item?.power || 10, 0.58) * 2.5) * Math.max(1, Math.pow(diff.rewardMult || 1, 0.5)) * (0.65 + rMult * 0.2));
+  return { cost };
+}
+
+export function rerollItemEnchants(save, itemId) {
+  const item = save.inventory.find((i) => i.id === itemId);
+  if (!item) return { ok: false, reason: '找不到裝備' };
+  const { cost } = getRerollInfo(item);
+  if (save.emeralds < cost) return { ok: false, reason: `需要 ${cost} 綠寶石` };
+  save.emeralds -= cost;
+
+  // Refund any manually invested enchant points beyond free pre-awakened tiers
+  const diff = getDifficultyConfig(item.diffId || 'normal');
+  const preTier = diff.preEnchantTier || 0;
+  const freeTiers = [0, 0, 0, 0];
+  if (item.rarity === 'mythic') {
+    freeTiers[0] = Math.min(3, 1 + (preTier >= 2 ? 2 : preTier >= 1 ? 1 : 0));
+    if (preTier >= 1) freeTiers[1] = Math.min(3, preTier >= 3 ? 2 : 1);
+  } else if (item.rarity === 'unique' && preTier >= 1) {
+    freeTiers[0] = Math.min(3, preTier >= 2 ? 2 : 1);
+    if (preTier >= 3) freeTiers[1] = 1;
+  } else if (item.rarity === 'rare' && preTier >= 2) {
+    freeTiers[0] = 1;
+  }
+
+  let refundPts = 0;
+  (item.enchants || []).forEach((e, idx) => {
+    const free = freeTiers[idx] || 0;
+    for (let t = free + 1; t <= e.tier; t++) refundPts += t;
+  });
+
+  const enchCount = Math.max(
+    item.enchants?.length || 1,
+    item.rarity === 'mythic' ? 4 : item.rarity === 'unique' ? 3 : item.rarity === 'rare' ? 2 : 1
+  );
+  const fresh = rollEnchantmentsForSlot(item.slot, enchCount);
+  fresh.forEach((e, idx) => {
+    if (freeTiers[idx]) e.tier = freeTiers[idx];
+  });
+  item.enchants = fresh;
+  save.enchantPoints += refundPts;
+  writeLocalSave(save);
+  return { ok: true, cost, refundPts, item };
 }
 
 export function getForgeInfo(item) {
