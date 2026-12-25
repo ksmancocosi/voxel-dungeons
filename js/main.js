@@ -829,7 +829,7 @@ class VoxelDungeonsGame {
       this.save.consumables[rw.consumableId] = Math.min(99, (this.save.consumables[rw.consumableId] || 0) + 1);
       const def = CONSUMABLES[rw.consumableId];
       sfx.loot('common');
-      this.ui.toast(`撿到戰鬥道具：${def.icon} ${def.name} x1`, 'good');
+      this.ui.lootNotice(`+${def.icon} ${def.name}`, 'item');
     }
     if (rw.item) {
       this.save.inventory.push(rw.item);
@@ -839,7 +839,11 @@ class VoxelDungeonsGame {
       }
       const rInfo = RARITIES[rw.item.rarity] || RARITIES.common;
       sfx.loot(rw.item.rarity);
-      this.ui.toast(`獲得 [${rInfo.label}] ${rw.item.name}（力量 ${rw.item.power}）`, 'good');
+      this.ui.lootNotice(`+${rw.item.name} (${rInfo.label}·${rw.item.power})`, rw.item.rarity);
+      if (rw.item.rarity === 'unique') {
+        const me = this.getLocalPlayer();
+        if (me) this._spawnWorldFloat(me.x, 2.2, me.z, `★ ${rw.item.name}`, 'crit');
+      }
     }
     if (rw.floorCleared) {
       if (this.floor >= this.save.highestFloor) this.save.highestFloor = this.floor + 1;
@@ -1606,7 +1610,7 @@ class VoxelDungeonsGame {
             x: ch.x,
             z: ch.z + 1.0,
           });
-          this.ui.toast('開啟了地牢寶箱！', 'good');
+          this.ui.lootNotice('📦 開啟地牢寶箱！', 'unique');
           break;
         }
       }

@@ -60,6 +60,7 @@ export class UIManager {
       bossHpFill: document.getElementById('boss-hp-fill'),
       floatingLayer: document.getElementById('floating-layer'),
       toastStack: document.getElementById('toast-stack'),
+      lootFeed: document.getElementById('loot-feed'),
       minimap: document.getElementById('minimap-canvas'),
       squadList: document.getElementById('squad-list'),
       dlgBag: document.getElementById('dlg-bag'),
@@ -485,11 +486,26 @@ export class UIManager {
   }
 
   toast(msg, tone = '') {
+    while (this.el.toastStack.children.length >= 2) {
+      this.el.toastStack.firstElementChild?.remove();
+    }
     const node = document.createElement('div');
     node.className = `toast ${tone}`;
     node.textContent = msg;
     this.el.toastStack.appendChild(node);
-    setTimeout(() => node.remove(), 3200);
+    setTimeout(() => node.remove(), 1900);
+  }
+
+  lootNotice(msg, kind = 'common') {
+    if (!this.el.lootFeed) return;
+    while (this.el.lootFeed.children.length >= 2) {
+      this.el.lootFeed.firstElementChild?.remove();
+    }
+    const node = document.createElement('div');
+    node.className = `loot-pill ${kind}`;
+    node.textContent = msg;
+    this.el.lootFeed.appendChild(node);
+    setTimeout(() => node.remove(), 1650);
   }
 
   updateHud(save, hp, maxHp, floor, biomeName, objective, cooldowns) {
