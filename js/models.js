@@ -15,25 +15,24 @@ export function buildWeaponMesh(weaponTemplate, rarity = 'common') {
   const bladeColor = weaponTemplate?.color ?? 0xd0d8e0;
   const accentColor = weaponTemplate?.accent ?? 0x7a5230;
   const style = weaponTemplate?.style ?? 'sword';
-  const isUnique = rarity === 'unique' || Boolean(weaponTemplate?.glow);
+  const isMythic = rarity === 'mythic';
+  const isUnique = isMythic || rarity === 'unique' || Boolean(weaponTemplate?.glow);
 
   const bladeMat = new THREE.MeshStandardMaterial({
     color: bladeColor,
-    roughness: 0.34,
-    metalness: 0.48,
+    roughness: isMythic ? 0.22 : 0.34,
+    metalness: isMythic ? 0.65 : 0.48,
     emissive: isUnique ? weaponTemplate?.glow || bladeColor : 0x000000,
-    emissiveIntensity: isUnique ? 0.38 : 0,
+    emissiveIntensity: isMythic ? 0.62 : isUnique ? 0.38 : 0,
   });
   const handleMat = new THREE.MeshLambertMaterial({ color: accentColor });
 
   if (style === 'gauntlets') {
-    // Bulky spiked boxing gauntlet wrapped around the fist
     const glove = makeBox(0.32, 0.32, 0.36, bladeMat);
     glove.position.set(0, -0.02, 0.06);
     const cuff = makeBox(0.34, 0.14, 0.28, handleMat);
     cuff.position.set(0, 0.14, 0.02);
-    const spikes = [-0.1, 0, 0.1];
-    spikes.forEach((sx) => {
+    [-0.1, 0, 0.1].forEach((sx) => {
       const sp = makeBox(0.06, 0.08, 0.14, handleMat);
       sp.position.set(sx, -0.02, 0.26);
       group.add(sp);
@@ -42,8 +41,33 @@ export function buildWeaponMesh(weaponTemplate, rarity = 'common') {
     return group;
   }
 
+  if (style === 'shuriken') {
+    // 4-point voxel ninja shuriken held in hand
+    const barA = makeBox(0.54, 0.07, 0.16, bladeMat);
+    const barB = makeBox(0.16, 0.07, 0.54, bladeMat);
+    const hub = makeBox(0.18, 0.1, 0.18, handleMat);
+    const star = new THREE.Group();
+    star.position.set(0, 0, 0.24);
+    star.add(barA, barB, hub);
+    group.add(star);
+    return group;
+  }
+
+  if (style === 'spear') {
+    // Long lance shaft + tassel + sharp spearhead
+    const shaft = makeBox(0.1, 0.1, 2.25, handleMat);
+    shaft.position.set(0, 0, 0.72);
+    const collar = makeBox(0.18, 0.18, 0.16, new THREE.MeshLambertMaterial({ color: weaponTemplate?.tassel || 0xd43528 }));
+    collar.position.set(0, 0, 1.72);
+    const headBase = makeBox(0.16, 0.26, 0.42, bladeMat);
+    headBase.position.set(0, 0, 2.02);
+    const headTip = makeBox(0.1, 0.14, 0.32, bladeMat);
+    headTip.position.set(0, 0, 2.34);
+    group.add(shaft, collar, headBase, headTip);
+    return group;
+  }
+
   if (style === 'whip') {
-    // Segmented voxel whip that coils forward
     const handle = makeBox(0.11, 0.11, 0.42, handleMat);
     handle.position.set(0, 0, 0.18);
     group.add(handle);
@@ -543,6 +567,23 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
           rightArmPivot.rotation.z = 0;
           leftArmPivot.rotation.x = -0.35;
           leftArmPivot.rotation.y = 0;
+        } else if (currentWeaponStyle === 'spear') {
+          // Crisp straight forward spear thrust!
+          upperPivot.rotation.y = -0.35 + s * 0.55;
+          rightArmPivot.rotation.x = -1.55;
+          rightArmPivot.rotation.y = 0;
+          rightArmPivot.rotation.z = 0;
+          weaponAnchor.position.z = 0.14 + s * 0.68;
+          leftArmPivot.rotation.x = -0.9;
+          leftArmPivot.rotation.y = 0.35;
+        } else if (currentWeaponStyle === 'shuriken') {
+          // Ninja flick throw!
+          upperPivot.rotation.y = -0.4 + s * 0.85;
+          rightArmPivot.rotation.x = -1.7 + s * 1.4;
+          rightArmPivot.rotation.y = -0.5 + s * 1.1;
+          rightArmPivot.rotation.z = 0;
+          leftArmPivot.rotation.x = -0.6;
+          leftArmPivot.rotation.y = 0;
         } else if (combo === 2) {
           upperPivot.rotation.y = swingProg * Math.PI * 2;
           rightArmPivot.rotation.x = -1.55;
@@ -569,6 +610,7 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
         rightArmPivot.rotation.x = stride * 0.55 - 0.28;
         rightArmPivot.rotation.y = 0;
         rightArmPivot.rotation.z = 0;
+        weaponAnchor.position.z = 0.14;
         leftArmPivot.rotation.x = -stride * 0.55 - 0.18;
         leftArmPivot.rotation.y = 0;
       }
@@ -754,37 +796,65 @@ export function buildLootDropMesh(drop) {
     return { root: group, spinTarget: pouch };
   }
 
+  const isMythic = drop.item?.rarity === 'mythic';
   const rarity = RARITIES[drop.item?.rarity] || RARITIES.common;
   const crate = new THREE.Mesh(
-    new THREE.BoxGeometry(0.46, 0.46, 0.46),
+    new THREE.BoxGeometry(isMythic ? 0.54 : 0.46, isMythic ? 0.54 : 0.46, isMythic ? 0.54 : 0.46),
     new THREE.MeshStandardMaterial({
       color: rarity.hex,
       emissive: rarity.hex,
-      emissiveIntensity: 0.4,
-      roughness: 0.3,
+      emissiveIntensity: isMythic ? 0.72 : 0.4,
+      roughness: 0.25,
     })
   );
-  crate.position.y = 0.52;
+  crate.position.y = 0.54;
 
-  const beamHeight = drop.item?.rarity === 'unique' ? 5.2 : drop.item?.rarity === 'rare' ? 3.6 : 2.1;
+  const beamHeight = isMythic ? 7.4 : drop.item?.rarity === 'unique' ? 5.2 : drop.item?.rarity === 'rare' ? 3.6 : 2.1;
   const beam = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.08, 0.3, beamHeight, 10, 1, true),
+    new THREE.CylinderGeometry(isMythic ? 0.14 : 0.08, isMythic ? 0.42 : 0.3, beamHeight, 12, 1, true),
     new THREE.MeshBasicMaterial({
       color: rarity.hex,
       transparent: true,
-      opacity: drop.item?.rarity === 'unique' ? 0.55 : 0.32,
+      opacity: isMythic ? 0.68 : drop.item?.rarity === 'unique' ? 0.55 : 0.32,
       side: THREE.DoubleSide,
       depthWrite: false,
     })
   );
   beam.position.y = beamHeight / 2 + 0.1;
-
   group.add(crate, beam);
+
+  if (isMythic) {
+    // Inner blazing white-crimson core pillar + dramatic red point light!
+    const coreBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.05, 0.16, beamHeight * 1.05, 8, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xffb8c2,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    coreBeam.position.y = beamHeight / 2 + 0.1;
+    const redGlow = new THREE.PointLight(0xff2942, 4.2, 9);
+    redGlow.position.y = 1.4;
+    group.add(coreBeam, redGlow);
+  }
+
   return { root: group, spinTarget: crate };
 }
 
-export function buildProjectileMesh(color = 0xfff0b8, isEnemy = false, isFireball = false) {
+export function buildProjectileMesh(color = 0xfff0b8, isEnemy = false, isFireball = false, isShuriken = false) {
   const group = new THREE.Group();
+  if (isShuriken) {
+    const bladeMat = new THREE.MeshBasicMaterial({ color });
+    const barA = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.08, 0.16), bladeMat);
+    const barB = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.62), bladeMat);
+    const hub = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.11, 0.18), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    group.add(barA, barB, hub);
+    group.userData.spin = true;
+    return group;
+  }
   if (isFireball) {
     const orb = new THREE.Mesh(
       new THREE.BoxGeometry(0.42, 0.42, 0.42),
@@ -820,21 +890,21 @@ export function buildProjectileMesh(color = 0xfff0b8, isEnemy = false, isFirebal
 }
 
 export function buildSlashArcMesh(color = 0xfff3c4, radius = 2.4, fullCircle = false, style = 'sword') {
-  if (style === 'whip') {
-    // Long crackling linear whip beam extending out in front
+  if (style === 'whip' || style === 'spear') {
     const group = new THREE.Group();
+    const width = style === 'spear' ? 0.56 : 0.42;
     const beam = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.42, radius),
+      new THREE.PlaneGeometry(width, radius),
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.9,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
     );
     beam.rotation.x = -Math.PI / 2;
-    beam.position.set(0, 0.85, radius * 0.5);
+    beam.position.set(0, 0.85, radius * 0.52);
     group.add(beam);
     group.userData.isWhip = true;
     group.userData.fadeMat = beam.material;

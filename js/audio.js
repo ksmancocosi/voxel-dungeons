@@ -111,7 +111,13 @@ class SoundEngine {
 
   loot(rarity = 'common') {
     this.init();
-    if (rarity === 'unique') {
+    if (rarity === 'mythic') {
+      this._tone(440, 440, 0.14, 'sawtooth', 0.14, 0);
+      this._tone(554, 554, 0.14, 'triangle', 0.16, 0.08);
+      this._tone(659, 659, 0.16, 'triangle', 0.18, 0.16);
+      this._tone(880, 880, 0.22, 'triangle', 0.2, 0.24);
+      this._tone(1318, 1318, 0.38, 'sine', 0.18, 0.34);
+    } else if (rarity === 'unique') {
       this._tone(523, 523, 0.12, 'triangle', 0.16, 0);
       this._tone(659, 659, 0.12, 'triangle', 0.16, 0.09);
       this._tone(784, 784, 0.14, 'triangle', 0.17, 0.18);

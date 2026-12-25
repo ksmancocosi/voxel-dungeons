@@ -11,6 +11,7 @@ import {
 import {
   buyConsumable,
   buyMysteryBox,
+  buyMythicBox,
   buyWeaponBox,
   computePlayerStats,
   createStarterSave,
@@ -715,13 +716,14 @@ export class UIManager {
       });
 
       const weaponBoxPrice = Math.round(30 + floor * 8);
+      const mythicBoxPrice = Math.round(110 + floor * 22);
       cards.push(`
         <article class="item-card">
           <div class="item-head">
             <span class="item-name rarity-rare">⚔️ 武器專屬鍛造箱</span>
-            <span class="item-power">7 大類隨機武器</span>
+            <span class="item-power">9 大類隨機武器</span>
           </div>
-          <p class="item-meta">必定鍛造一把隨機武器（劍、雙持單手劍、拳套、斧頭、鞭子、雙手劍、雙手斧），高機率出稀有／獨特！</p>
+          <p class="item-meta">必定鍛造一把隨機武器（劍、雙持劍、拳套、斧、鞭、長矛、飛鏢、雙手劍/斧），10% 歐皇出紅裝！</p>
           <div class="item-actions">
             <button class="primary-btn sm" type="button" id="btn-buy-weapon-box">🔨 鍛造武器 (${weaponBoxPrice}💎)</button>
           </div>
@@ -737,6 +739,19 @@ export class UIManager {
           <p class="item-meta">由老鐵匠隨機打造一件當前層數對應的 6 格神裝（含頭盔、盾牌、飾品、武器）。</p>
           <div class="item-actions">
             <button class="secondary-btn sm" type="button" id="btn-buy-box">🎲 抽取 (${boxPrice}💎)</button>
+          </div>
+        </article>
+      `);
+
+      cards.push(`
+        <article class="item-card mythic-card">
+          <div class="item-head">
+            <span class="item-name rarity-mythic">🔴 神話紅裝祭壇箱</span>
+            <span class="item-power">38% 紅裝 · 保底金裝</span>
+          </div>
+          <p class="item-meta">以紅石祭壇淬鍊終極裝備！高機率直接出「神話紅裝」（力量 1.92x＋預開附魔），保底獨特金裝！</p>
+          <div class="item-actions">
+            <button class="danger-btn sm" type="button" id="btn-buy-mythic-box">🔥 祭壇鍛造 (${mythicBoxPrice}💎)</button>
           </div>
         </article>
       `);
@@ -773,7 +788,7 @@ export class UIManager {
           this.renderBag(save);
           const rInfo = RARITIES[res.item.rarity];
           const wCat = WEAPON_CATEGORIES[getTemplate('weapon', res.item.templateId)?.category]?.label || '武器';
-          this.toast(`鍛造出 [${rInfo.label}·${wCat}] ${res.item.name}（力量 ${res.item.power}）！`, 'good');
+          this.toast(`鍛造出 [${rInfo.label}·${wCat}] ${res.item.name}（力量 ${res.item.power}）！`, res.item.rarity === 'mythic' ? 'warn' : 'good');
         } else {
           this.toast(res.reason, 'warn');
         }
@@ -786,6 +801,19 @@ export class UIManager {
           this.renderBag(save);
           const rInfo = RARITIES[res.item.rarity];
           this.toast(`鍛造出 [${rInfo.label}] ${res.item.name}（力量 ${res.item.power}）！`, 'good');
+        } else {
+          this.toast(res.reason, 'warn');
+        }
+      });
+
+      document.getElementById('btn-buy-mythic-box')?.addEventListener('click', () => {
+        const res = buyMythicBox(save, floor);
+        if (res.ok) {
+          sfx.loot(res.item.rarity);
+          this.renderBag(save);
+          const rInfo = RARITIES[res.item.rarity];
+          const prefix = res.item.rarity === 'mythic' ? '🔴 神話降臨！' : '✨ ';
+          this.toast(`${prefix}[${rInfo.label}] ${res.item.name}（力量 ${res.item.power}）！`, res.item.rarity === 'mythic' ? 'warn' : 'good');
         } else {
           this.toast(res.reason, 'warn');
         }
@@ -880,7 +908,7 @@ export class UIManager {
           .join('');
 
         return `
-          <article class="item-card ${isEq ? 'equipped' : ''}">
+          <article class="item-card ${isEq ? 'equipped' : ''} ${item.rarity === 'mythic' ? 'mythic-card' : ''}">
             <div class="item-head">
               <span class="item-name rarity-${item.rarity}">${item.name}</span>
               <span class="item-power">${rarity.label} · 力量 ${item.power}</span>

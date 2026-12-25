@@ -62,22 +62,29 @@ export function generateItem(slot, floor = 1, forcedRarity = null) {
   let rarity = forcedRarity;
   if (!rarity) {
     const r = Math.random();
-    const uniqueChance = Math.min(0.3, 0.09 + floor * 0.025);
-    const rareChance = Math.min(0.46, 0.28 + floor * 0.03);
-    if (r < uniqueChance) rarity = 'unique';
-    else if (r < uniqueChance + rareChance) rarity = 'rare';
+    const mythicChance = floor >= 3 ? Math.min(0.08, 0.02 + (floor - 3) * 0.015) : 0;
+    const uniqueChance = Math.min(0.28, 0.09 + floor * 0.025);
+    const rareChance = Math.min(0.45, 0.28 + floor * 0.03);
+    if (r < mythicChance) rarity = 'mythic';
+    else if (r < mythicChance + uniqueChance) rarity = 'unique';
+    else if (r < mythicChance + uniqueChance + rareChance) rarity = 'rare';
     else rarity = 'common';
   }
 
-  const rarityOrder = { common: 0, rare: 1, unique: 2 };
-  const eligible = list.filter((t) => rarityOrder[t.minRarity] <= rarityOrder[rarity]);
+  const rarityOrder = { common: 0, rare: 1, unique: 2, mythic: 3 };
+  const eligible = list.filter((t) => (rarityOrder[t.minRarity] ?? 0) <= (rarityOrder[rarity] ?? 0));
   const preferred = eligible.filter((t) => t.minRarity === rarity);
-  const pool = preferred.length > 0 && Math.random() < 0.72 ? preferred : eligible;
+  const pool = preferred.length > 0 && Math.random() < 0.78 ? preferred : eligible;
   const tmpl = pool[Math.floor(Math.random() * pool.length)] || list[0];
 
   const basePower = 10 + (floor - 1) * 7 + Math.floor(Math.random() * 5);
   const power = Math.round(basePower * RARITIES[rarity].powerMult);
-  const enchCount = rarity === 'unique' ? 3 : rarity === 'rare' ? 2 : 1;
+  const enchCount = rarity === 'mythic' ? 4 : rarity === 'unique' ? 3 : rarity === 'rare' ? 2 : 1;
+  const enchants = rollEnchantmentsForSlot(slot, enchCount);
+  // Mythic red gear starts with its 1st enchantment pre-awakened at ★!
+  if (rarity === 'mythic' && enchants.length > 0) {
+    enchants[0].tier = 1;
+  }
 
   return {
     id: uid(),
@@ -86,7 +93,7 @@ export function generateItem(slot, floor = 1, forcedRarity = null) {
     name: tmpl.name,
     rarity,
     power,
-    enchants: rollEnchantmentsForSlot(slot, enchCount),
+    enchants,
   };
 }
 
@@ -543,8 +550,24 @@ export function buyWeaponBox(save, floor = 1) {
   if (save.emeralds < price) return { ok: false, reason: `需要 ${price} 綠寶石` };
   save.emeralds -= price;
   const r = Math.random();
-  const forced = r < 0.38 ? 'unique' : r < 0.8 ? 'rare' : 'common';
+  const forced = r < 0.1 ? 'mythic' : r < 0.42 ? 'unique' : r < 0.82 ? 'rare' : 'common';
   const item = generateItem('weapon', Math.max(floor, save.highestFloor), forced);
+  save.inventory.push(item);
+  if (save.inventory.length > 72) {
+    const dropIdx = save.inventory.findIndex((i) => save.equipped[i.slot] !== i.id);
+    if (dropIdx >= 0) save.inventory.splice(dropIdx, 1);
+  }
+  writeLocalSave(save);
+  return { ok: true, item, price };
+}
+
+export function buyMythicBox(save, floor = 1) {
+  const price = Math.round(110 + floor * 22);
+  if (save.emeralds < price) return { ok: false, reason: `需要 ${price} 綠寶石` };
+  save.emeralds -= price;
+  const slot = EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)];
+  const forced = Math.random() < 0.38 ? 'mythic' : 'unique';
+  const item = generateItem(slot, Math.max(floor, save.highestFloor), forced);
   save.inventory.push(item);
   if (save.inventory.length > 72) {
     const dropIdx = save.inventory.findIndex((i) => save.equipped[i.slot] !== i.id);

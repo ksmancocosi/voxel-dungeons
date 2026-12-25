@@ -794,7 +794,7 @@ class VoxelDungeonsGame {
       this._spawnTotemVfx(ev.x, ev.z);
       sfx.potion();
     } else if (ev.kind === 'arrow') {
-      this._spawnVisualArrow(ev.x, ev.z, ev.vx, ev.vz, ev.enemy, Boolean(ev.fireball));
+      this._spawnVisualArrow(ev.x, ev.z, ev.vx, ev.vz, ev.enemy, Boolean(ev.fireball), Boolean(ev.shuriken), ev.color);
       if (!ev.enemy) sfx.bow();
     } else if (ev.kind === 'floor_clear') {
       this.floorCleared = true;
@@ -840,7 +840,11 @@ class VoxelDungeonsGame {
       const rInfo = RARITIES[rw.item.rarity] || RARITIES.common;
       sfx.loot(rw.item.rarity);
       this.ui.lootNotice(`+${rw.item.name} (${rInfo.label}·${rw.item.power})`, rw.item.rarity);
-      if (rw.item.rarity === 'unique') {
+      if (rw.item.rarity === 'mythic') {
+        this.ui.toast(`🔴 神話紅裝入手：${rw.item.name}（力量 ${rw.item.power}）！`, 'warn');
+        const me = this.getLocalPlayer();
+        if (me) this._spawnWorldFloat(me.x, 2.3, me.z, `🔴 ${rw.item.name}`, 'hurt');
+      } else if (rw.item.rarity === 'unique') {
         const me = this.getLocalPlayer();
         if (me) this._spawnWorldFloat(me.x, 2.2, me.z, `★ ${rw.item.name}`, 'crit');
       }
@@ -1123,23 +1127,57 @@ class VoxelDungeonsGame {
       const wTmpl = getTemplate('weapon', player.stats.weaponTemplateId);
       const wStyle = wTmpl.style || 'sword';
       const isFinisher = combo === 2;
+      const elixirMult = player.elixirTimer > 0 ? 1.25 : 1.0;
+
+      // Shuriken throws 1 -> 2 -> 3 piercing spinning ninja stars!
+      if (wStyle === 'shuriken') {
+        const spd = wTmpl.projectileSpeed || 25;
+        const spreads = combo === 2 ? [-0.22, 0, 0.22] : combo === 1 ? [-0.1, 0.1] : [0];
+        const starColor = wTmpl.glow || wTmpl.color || 0xd8e2ec;
+        sfx.swing(combo);
+        spreads.forEach((off) => {
+          const ang = rotY + off;
+          const vx = Math.sin(ang) * spd;
+          const vz = Math.cos(ang) * spd;
+          const sx = player.x + Math.sin(ang) * 0.65;
+          const sz = player.z + Math.cos(ang) * 0.65;
+          this._spawnProjectile({
+            x: sx,
+            z: sz,
+            vx,
+            vz,
+            damage: Math.round(player.stats.meleeDamage * elixirMult * (combo === 2 ? 1.05 : 1.0)),
+            ownerId: player.id,
+            isEnemy: false,
+            isShuriken: true,
+            color: starColor,
+            pierce: combo === 2 ? 3 : 2,
+            hitIds: new Set(),
+            life: 0.65,
+          });
+          this.net.broadcast({ type: 'event', kind: 'arrow', x: sx, z: sz, vx, vz, enemy: false, shuriken: true, color: starColor });
+        });
+        return;
+      }
+
       const slashColor =
         wStyle === 'dualswords' && combo === 1
           ? wTmpl.offGlow || wTmpl.offColor || wTmpl.color
           : isFinisher
             ? 0xffcb57
             : wTmpl.glow || wTmpl.color;
-      const vfxRange = player.stats.attackRange + (isFinisher && wStyle !== 'whip' ? 0.45 : 0);
+      const vfxRange = player.stats.attackRange + (isFinisher && wStyle !== 'whip' && wStyle !== 'spear' ? 0.45 : isFinisher && wStyle === 'spear' ? 0.5 : 0);
 
-      // Gauntlets step forward slightly on each punch for snappy brawling feel
       if (wStyle === 'gauntlets') {
         moveWithSlide(this.dungeon, player, Math.sin(rotY) * 0.26, Math.cos(rotY) * 0.26, 0.42);
+      } else if (wStyle === 'spear' && isFinisher) {
+        // Spear 3rd hit breaker lunge!
+        moveWithSlide(this.dungeon, player, Math.sin(rotY) * 0.55, Math.cos(rotY) * 0.55, 0.42);
       }
 
-      const fullCircle = isFinisher && wStyle !== 'whip' && wStyle !== 'gauntlets';
+      const fullCircle = isFinisher && wStyle !== 'whip' && wStyle !== 'gauntlets' && wStyle !== 'spear';
       this._spawnSlashVfx(player.x, player.z, rotY, slashColor, vfxRange, fullCircle, wStyle);
       if (wStyle === 'dualswords' && isFinisher) {
-        // Second twin-blade ring in offhand color!
         this._spawnSlashVfx(player.x, player.z, rotY + 0.3, wTmpl.offGlow || wTmpl.offColor || 0x70e4ff, vfxRange * 0.82, true, wStyle);
       }
       sfx.swing(combo);
@@ -1157,25 +1195,24 @@ class VoxelDungeonsGame {
 
       const fwdX = Math.sin(rotY);
       const fwdZ = Math.cos(rotY);
-      const comboMult = isFinisher ? (wStyle === 'greataxe' || wStyle === 'claymore' ? 1.62 : 1.48) : 1.0;
-      const elixirMult = player.elixirTimer > 0 ? 1.25 : 1.0;
-      const heavyKb = wStyle === 'greataxe' || wStyle === 'claymore' ? 1.15 : wStyle === 'whip' ? 0.65 : 0.45;
+      const comboMult = isFinisher ? (wStyle === 'greataxe' || wStyle === 'claymore' || wStyle === 'spear' ? 1.62 : 1.48) : 1.0;
+      const heavyKb = wStyle === 'greataxe' || wStyle === 'claymore' ? 1.15 : wStyle === 'spear' ? 0.85 : wStyle === 'whip' ? 0.65 : 0.45;
 
       for (const en of this.enemies.values()) {
         if (en.hp <= 0) continue;
         const dx = en.x - player.x;
         const dz = en.z - player.z;
         const dist = Math.hypot(dx, dz);
-        const reach = player.stats.attackRange + en.radius + (fullCircle ? 0.75 : 0.38);
+        const reach = player.stats.attackRange + en.radius + (fullCircle ? 0.75 : wStyle === 'spear' && isFinisher ? 0.65 : 0.38);
         if (dist > reach) continue;
 
         const nx = dx / (dist || 1);
         const nz = dz / (dist || 1);
         const dot = fwdX * nx + fwdZ * nz;
         const angle = Math.acos(Math.max(-1, Math.min(1, dot)));
-        const whipHit = wStyle === 'whip' && dot > 0.76 && Math.abs(fwdX * dz - fwdZ * dx) <= 1.25 + en.radius;
+        const linearHit = (wStyle === 'whip' || wStyle === 'spear') && dot > 0.78 && Math.abs(fwdX * dz - fwdZ * dx) <= 1.2 + en.radius;
 
-        if (fullCircle || whipHit || angle <= player.stats.attackArc * 0.74 || dist < 1.3) {
+        if (fullCircle || linearHit || angle <= player.stats.attackArc * 0.74 || dist < 1.3) {
           const isCrit = player.guaranteedCrit || Math.random() < player.stats.critChance;
           if (player.guaranteedCrit) player.guaranteedCrit = false;
           const dmg = Math.round(player.stats.meleeDamage * comboMult * elixirMult * (isCrit ? 2.2 : 1.0));
@@ -1261,8 +1298,7 @@ class VoxelDungeonsGame {
   }
 
   _pickDropSlot() {
-    // 40% weapon chance so players quickly discover swords, gauntlets, axes, whips, greatswords & greataxes
-    if (Math.random() < 0.4) return 'weapon';
+    if (Math.random() < 0.44) return 'weapon';
     return EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)];
   }
 
@@ -1294,7 +1330,12 @@ class VoxelDungeonsGame {
     const dropChance = enemy.isBoss ? 1.0 : 0.25;
     if (Math.random() < dropChance) {
       const slot = this._pickDropSlot();
-      const forced = enemy.isBoss ? (Math.random() < 0.65 ? 'unique' : 'rare') : null;
+      let forced = null;
+      if (enemy.isBoss) {
+        const mythicChance = this.floor >= 3 ? Math.min(0.4, 0.22 + (this.floor - 3) * 0.06) : 0.06;
+        const r = Math.random();
+        forced = r < mythicChance ? 'mythic' : r < mythicChance + 0.6 ? 'unique' : 'rare';
+      }
       const item = generateItem(slot, this.floor, forced);
       this._spawnDrop({
         kind: 'item',
@@ -1302,11 +1343,21 @@ class VoxelDungeonsGame {
         x: enemy.x + (Math.random() - 0.5) * 1.1,
         z: enemy.z + (Math.random() - 0.5) * 1.1,
       });
+      if (item.rarity === 'mythic') {
+        this.ui.toast('🔴 地上爆出神話紅裝光柱！！快去撿取！', 'warn');
+        sfx.loot('mythic');
+      }
 
       if (enemy.isBoss) {
-        // Boss always rewards an extra guaranteed weapon drop!
-        const bonusItem = generateItem('weapon', this.floor, Math.random() < 0.5 ? 'unique' : 'rare');
+        const wMythicChance = this.floor >= 3 ? 0.22 : 0.05;
+        const wr = Math.random();
+        const wForced = wr < wMythicChance ? 'mythic' : wr < wMythicChance + 0.55 ? 'unique' : 'rare';
+        const bonusItem = generateItem('weapon', this.floor, wForced);
         this._spawnDrop({ kind: 'item', item: bonusItem, x: enemy.x + 1.0, z: enemy.z - 0.8 });
+        if (bonusItem.rarity === 'mythic') {
+          this.ui.toast('🔴 Boss 掉出神話級紅裝武器！！', 'warn');
+          sfx.loot('mythic');
+        }
       }
     }
 
@@ -1328,24 +1379,26 @@ class VoxelDungeonsGame {
   }
 
   _spawnProjectile(proj) {
-    const mesh = buildProjectileMesh(proj.isEnemy ? 0xff9e80 : 0xfff0b8, proj.isEnemy, Boolean(proj.isFireball));
+    const color = proj.color || (proj.isEnemy ? 0xff9e80 : 0xfff0b8);
+    const mesh = buildProjectileMesh(color, proj.isEnemy, Boolean(proj.isFireball), Boolean(proj.isShuriken));
     mesh.position.set(proj.x, 0.95, proj.z);
     mesh.rotation.y = Math.atan2(proj.vx, proj.vz);
     this.worldGroup.add(mesh);
     this.projectiles.push({ ...proj, mesh });
   }
 
-  _spawnVisualArrow(x, z, vx, vz, isEnemy, isFireball = false) {
-    const mesh = buildProjectileMesh(isEnemy ? 0xff9e80 : 0xfff0b8, isEnemy, isFireball);
+  _spawnVisualArrow(x, z, vx, vz, isEnemy, isFireball = false, isShuriken = false, colorOverride = null) {
+    const color = colorOverride || (isEnemy ? 0xff9e80 : 0xfff0b8);
+    const mesh = buildProjectileMesh(color, isEnemy, isFireball, isShuriken);
     mesh.position.set(x, 0.95, z);
     mesh.rotation.y = Math.atan2(vx, vz);
     this.worldGroup.add(mesh);
-    this.projectiles.push({ x, z, vx, vz, isEnemy, visualOnly: true, life: 0.9, mesh });
+    this.projectiles.push({ x, z, vx, vz, isEnemy, visualOnly: true, life: isShuriken ? 0.65 : 0.9, mesh });
   }
 
   _spawnSlashVfx(x, z, rotY, color, range, fullCircle = false, style = 'sword') {
     const mesh = buildSlashArcMesh(color, range, fullCircle, style);
-    if (style === 'whip') {
+    if (style === 'whip' || style === 'spear') {
       mesh.position.set(x, 0, z);
       mesh.rotation.y = rotY;
     } else {
@@ -1353,7 +1406,7 @@ class VoxelDungeonsGame {
       mesh.rotation.z = -rotY + Math.PI / 2;
     }
     this.worldGroup.add(mesh);
-    this.vfx.push({ mesh, age: 0, maxAge: fullCircle ? 0.24 : style === 'whip' ? 0.2 : 0.18, type: 'slash' });
+    this.vfx.push({ mesh, age: 0, maxAge: fullCircle ? 0.24 : style === 'whip' || style === 'spear' ? 0.2 : 0.18, type: 'slash' });
   }
 
   _spawnTelegraphVfx(x, z, radius, duration = 0.55) {
@@ -1907,6 +1960,9 @@ class VoxelDungeonsGame {
       pr.x += pr.vx * dt;
       pr.z += pr.vz * dt;
       pr.mesh.position.set(pr.x, 0.95, pr.z);
+      if (pr.mesh.userData?.spin) {
+        pr.mesh.rotation.y += dt * 26;
+      }
 
       let hit = pr.life <= 0;
       const gx = Math.floor(pr.x / 2);
@@ -1925,14 +1981,26 @@ class VoxelDungeonsGame {
         } else {
           const owner = this.players.get(pr.ownerId);
           for (const en of this.enemies.values()) {
-            if (en.hp > 0 && Math.hypot(en.x - pr.x, en.z - pr.z) < en.radius + 0.48) {
+            if (en.hp <= 0) continue;
+            if (pr.hitIds?.has(en.id)) continue;
+            if (Math.hypot(en.x - pr.x, en.z - pr.z) < en.radius + 0.52) {
               const isCrit = owner && (owner.guaranteedCrit || Math.random() < (owner.stats.critChance || 0));
               if (owner?.guaranteedCrit) owner.guaranteedCrit = false;
               const dmg = Math.round(pr.damage * (isCrit ? 2.0 : 1.0));
               const len = Math.hypot(pr.vx, pr.vz) || 1;
-              this._damageEnemy(en, dmg, owner, isCrit, pr.vx / len, pr.vz / len, 0.35);
-              hit = true;
-              break;
+              this._damageEnemy(en, dmg, owner, isCrit, pr.vx / len, pr.vz / len, pr.isShuriken ? 0.25 : 0.35);
+
+              if (pr.isShuriken && owner?.stats.lightningMult > 0 && Math.random() < 0.28) {
+                this._triggerLightningChain(en, Math.round(owner.stats.meleeDamage * owner.stats.lightningMult), owner);
+              }
+
+              if (pr.pierce && pr.pierce > 1) {
+                pr.pierce -= 1;
+                pr.hitIds?.add(en.id);
+              } else {
+                hit = true;
+                break;
+              }
             }
           }
         }
