@@ -46,6 +46,7 @@
         <div class="resource-row">
           <span class="res-pill emerald-pill" title="綠寶石">💎 <strong id="hud-emeralds">45</strong></span>
           <span class="res-pill ench-pill" title="附魔點數">✨ <strong id="hud-ench">3</strong></span>
+          <button id="hud-diff-pill" class="res-pill diff-pill" type="button" title="切換遊戲難度">🔥 普通</button>
           <span id="hud-room-pill" class="res-pill room-pill">單人離線</span>
         </div>
       </section>
@@ -174,9 +175,9 @@
     <!-- Title / Quick Start Overlay -->
     <section id="title-overlay" aria-label="方塊地牢開始畫面">
       <div class="title-card">
-        <p class="eyebrow">VOXEL CO-OP ACTION RPG · 2.0 破碎紅石紀元</p>
+        <p class="eyebrow">VOXEL CO-OP ACTION RPG · 14 階地獄深淵</p>
         <h1 class="game-title">方塊地牢</h1>
-        <p class="title-sub">6 格真實 3D 裝備外觀 · 5 章原創劇情 · 道具補給與 3 神器槽 · 免費 P2P 連線與雙重存檔</p>
+        <p class="title-sub">簡單～地獄 10 共 14 階難度 · 5 大專屬 Boss · 6 格 3D 裝備與難度強化 · 免費 P2P 連線與存檔</p>
 
         <div class="profile-row">
           <label class="field-group">
@@ -191,6 +192,16 @@
           </div>
         </div>
 
+        <div class="title-diff-box" aria-label="遊戲難度選擇">
+          <div class="title-diff-row">
+            <span class="diff-lbl">🔥 挑戰難度</span>
+            <button id="btn-diff-prev" class="ghost-btn sm diff-step-btn" type="button" aria-label="降低難度">◀</button>
+            <select id="select-title-diff" class="diff-select" aria-label="選擇遊戲難度"></select>
+            <button id="btn-diff-next" class="ghost-btn sm diff-step-btn" type="button" aria-label="提高難度">▶</button>
+          </div>
+          <div id="title-diff-stats" class="title-diff-stats">怪血 1.0× · 怪攻 1.0× · 裝力 1.0× · 精英 14%</div>
+        </div>
+
         <div class="title-summary" id="title-save-summary">讀取存檔中...</div>
 
         <div class="title-btn-grid">
@@ -198,7 +209,7 @@
           <button id="btn-title-coop" class="secondary-btn" type="button">🤝 連線開房 / 加入</button>
           <button id="btn-title-save" class="ghost-btn" type="button">💾 存檔碼管理</button>
         </div>
-        <p class="controls-tip">手機：左下搖桿移動、右下斬擊/射箭/翻滾/道具與神器｜電腦：WASD + 空白斬擊 + K 射箭 + F 道具 + 1/2/3 神器</p>
+        <p class="controls-tip">手機：左下搖桿移動、右下斬擊/射箭/翻滾/道具與神器｜點左上難度徽章可隨時切換 簡單～地獄 10</p>
       </div>
     </section>
   </main>
@@ -309,6 +320,18 @@
           <button id="btn-join-room" class="secondary-btn" type="button">🚀 立即加入戰局</button>
         </div>
       </div>
+    </div>
+  </dialog>
+
+  <!-- Native Dialog: 14-Tier Difficulty Selection -->
+  <dialog id="dlg-diff" closedby="any" aria-labelledby="dlg-diff-title">
+    <div class="dlg-head">
+      <h1 id="dlg-diff-title">🔥 選擇挑戰難度（簡單 ～ 地獄 10）</h1>
+      <form method="dialog"><button class="close-btn" value="close" aria-label="關閉">✕</button></form>
+    </div>
+    <div class="dlg-body diff-modal-body">
+      <p class="info-box">難度越高，怪物血量、攻擊、護甲與精英機率大幅攀升，但同時掉落<strong>超高戰力、預醒附魔與神話紅裝</strong>！切換難度將重新生成本層地牢（存檔與裝備完整保留）。</p>
+      <div id="diff-grid" class="diff-grid"></div>
     </div>
   </dialog>
 

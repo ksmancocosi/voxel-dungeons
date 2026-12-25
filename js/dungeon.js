@@ -857,8 +857,8 @@ export function buildDungeonMesh(dungeon) {
     group.add(pedestal, post, bowl, flame);
     torchFlames.push({ mesh: flame, phase: idx * 1.7 });
 
-    if (idx % 4 === 0) {
-      const light = new THREE.PointLight(0xffa042, 3.6, 15, 1.55);
+    if (idx % 5 === 0 && torchLights.length < 4) {
+      const light = new THREE.PointLight(0xffa042, 3.6, 16, 1.5);
       light.position.set(t.x, 1.8, t.z);
       group.add(light);
       torchLights.push({ light, base: 3.6, phase: idx * 2.1 });

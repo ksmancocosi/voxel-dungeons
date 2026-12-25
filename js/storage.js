@@ -1,11 +1,13 @@
 import {
   ARTIFACTS,
   CONSUMABLES,
+  DIFFICULTIES,
   ENCHANTMENTS,
   EQUIP_SLOTS,
   GAME_VERSION,
   ITEM_TEMPLATES,
   RARITIES,
+  getDifficultyConfig,
 } from './config.js';
 
 const STORAGE_KEY = 'voxel_dungeons_save_v1';
@@ -55,16 +57,20 @@ export function rollEnchantmentsForSlot(slot, count = 2) {
   }));
 }
 
-export function generateItem(slot, floor = 1, forcedRarity = null) {
+export function generateItem(slot, floor = 1, forcedRarity = null, diffId = 'normal') {
   const list = ITEM_TEMPLATES[slot];
   if (!list || list.length === 0) return null;
+
+  const diff = getDifficultyConfig(diffId);
+  const safeFloor = Math.max(1, Math.floor(Number(floor) || 1));
 
   let rarity = forcedRarity;
   if (!rarity) {
     const r = Math.random();
-    const mythicChance = floor >= 3 ? Math.min(0.08, 0.02 + (floor - 3) * 0.015) : 0;
-    const uniqueChance = Math.min(0.28, 0.09 + floor * 0.025);
-    const rareChance = Math.min(0.45, 0.28 + floor * 0.03);
+    const floorMythic = safeFloor >= 2 ? (safeFloor - 1) * 0.018 : 0.005;
+    const mythicChance = Math.min(0.42, (floorMythic + (diff.mythicBonus || 0)) * (diff.tierIndex >= 3 ? 1.15 : 1.0));
+    const uniqueChance = Math.min(0.45, (0.08 + safeFloor * 0.032) * (diff.rarityMult || 1));
+    const rareChance = Math.min(0.48, (0.26 + safeFloor * 0.035) * Math.min(1.4, diff.rarityMult || 1));
     if (r < mythicChance) rarity = 'mythic';
     else if (r < mythicChance + uniqueChance) rarity = 'unique';
     else if (r < mythicChance + uniqueChance + rareChance) rarity = 'rare';
@@ -74,15 +80,24 @@ export function generateItem(slot, floor = 1, forcedRarity = null) {
   const rarityOrder = { common: 0, rare: 1, unique: 2, mythic: 3 };
   const eligible = list.filter((t) => (rarityOrder[t.minRarity] ?? 0) <= (rarityOrder[rarity] ?? 0));
   const preferred = eligible.filter((t) => t.minRarity === rarity);
-  const pool = preferred.length > 0 && Math.random() < 0.78 ? preferred : eligible;
+  const pool = preferred.length > 0 && Math.random() < 0.8 ? preferred : eligible;
   const tmpl = pool[Math.floor(Math.random() * pool.length)] || list[0];
 
-  const basePower = 10 + (floor - 1) * 7 + Math.floor(Math.random() * 5);
-  const power = Math.round(basePower * RARITIES[rarity].powerMult);
+  // Steep floor curve + strong difficulty scaling so deeper floors & higher Hell tiers always drop stronger gear!
+  const floorPower = 11 * Math.pow(1.24, safeFloor - 1) + (safeFloor - 1) * 4.5 + Math.random() * (3 + safeFloor * 1.4);
+  const power = Math.max(10, Math.round(floorPower * (diff.lootPowerMult || 1) * RARITIES[rarity].powerMult));
   const enchCount = rarity === 'mythic' ? 4 : rarity === 'unique' ? 3 : rarity === 'rare' ? 2 : 1;
   const enchants = rollEnchantmentsForSlot(slot, enchCount);
-  // Mythic red gear starts with its 1st enchantment pre-awakened at ★!
+
+  // Pre-awakened enchantment stars scale with Mythic rarity & Hell difficulty tiers!
+  const preTier = diff.preEnchantTier || 0;
   if (rarity === 'mythic' && enchants.length > 0) {
+    enchants[0].tier = Math.min(3, 1 + (preTier >= 2 ? 2 : preTier >= 1 ? 1 : 0));
+    if (enchants.length > 1 && preTier >= 1) enchants[1].tier = Math.min(3, preTier >= 3 ? 2 : 1);
+  } else if (rarity === 'unique' && preTier >= 1 && enchants.length > 0) {
+    enchants[0].tier = Math.min(3, preTier >= 2 ? 2 : 1);
+    if (enchants.length > 1 && preTier >= 3) enchants[1].tier = 1;
+  } else if (rarity === 'rare' && preTier >= 2 && enchants.length > 0) {
     enchants[0].tier = 1;
   }
 
@@ -93,6 +108,8 @@ export function generateItem(slot, floor = 1, forcedRarity = null) {
     name: tmpl.name,
     rarity,
     power,
+    diffId: diff.id,
+    floorDropped: safeFloor,
     enchants,
   };
 }
@@ -199,6 +216,7 @@ export function createStarterSave(playerName = '方塊勇者') {
       clearedChapters: [],
     },
     inventory: [starterSword, starterBow, starterHelmet, starterArmor, starterOffhand, starterRing],
+    difficulty: 'normal',
     lootFilter: 'common',
     lootFilterMode: 'ignore',
     muted: false,
@@ -217,12 +235,13 @@ export function migrateSave(raw) {
     version: GAME_VERSION,
     name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 14) : base.name,
     colorIdx: Number.isFinite(raw.colorIdx) ? Math.abs(Math.floor(raw.colorIdx)) % 4 : 0,
-    level: Math.max(1, Math.min(99, Math.floor(Number(raw.level) || 1))),
+    level: Math.max(1, Math.min(999, Math.floor(Number(raw.level) || 1))),
     xp: Math.max(0, Math.floor(Number(raw.xp) || 0)),
-    emeralds: Math.max(0, Math.min(999999, Math.floor(Number(raw.emeralds) || 0))),
-    enchantPoints: Math.max(0, Math.min(250, Math.floor(Number(raw.enchantPoints) || 0))),
+    emeralds: Math.max(0, Math.min(9999999, Math.floor(Number(raw.emeralds) || 0))),
+    enchantPoints: Math.max(0, Math.min(999, Math.floor(Number(raw.enchantPoints) || 0))),
     highestFloor: Math.max(1, Math.min(99, Math.floor(Number(raw.highestFloor) || 1))),
     totalKills: Math.max(0, Math.floor(Number(raw.totalKills) || 0)),
+    difficulty: DIFFICULTIES[raw.difficulty] ? raw.difficulty : 'normal',
     lootFilter: RARITIES[raw.lootFilter] ? raw.lootFilter : 'common',
     lootFilterMode: raw.lootFilterMode === 'salvage' ? 'salvage' : 'ignore',
     muted: Boolean(raw.muted),
@@ -253,7 +272,9 @@ export function migrateSave(raw) {
             templateId: tmpl.templateId,
             name: typeof it.name === 'string' ? it.name.slice(0, 20) : tmpl.name,
             rarity,
-            power: Math.max(1, Math.min(600, Math.floor(Number(it.power) || 10))),
+            power: Math.max(1, Math.min(99999, Math.floor(Number(it.power) || 10))),
+            diffId: DIFFICULTIES[it.diffId] ? it.diffId : 'normal',
+            floorDropped: Math.max(1, Math.min(99, Math.floor(Number(it.floorDropped) || 1))),
             enchants,
           };
         })
@@ -394,14 +415,19 @@ export function computePlayerStats(save, clampForCoop = false) {
   const oTmpl = getTemplate('offhand', offhand?.templateId);
   const rTmpl = getTemplate('ring', ring?.templateId);
 
-  const clampP = (p, fb) => (clampForCoop ? Math.min(280, p || fb) : p || fb);
+  const clampP = (p, fb) => (clampForCoop ? Math.min(25000, p || fb) : p || fb);
   const wP = clampP(weapon?.power, 12);
   const bP = clampP(bow?.power, 11);
   const hP = clampP(helmet?.power, 11);
   const aP = clampP(armor?.power, 12);
   const oP = clampP(offhand?.power, 11);
   const rP = clampP(ring?.power, 10);
-  const level = clampForCoop ? Math.min(60, save.level || 1) : save.level || 1;
+  const level = clampForCoop ? Math.min(200, save.level || 1) : save.level || 1;
+
+  // Difficulty-tier gear mastery: equipping Hard / Hell / Hell 1-10 gear amplifies overall combat effectiveness!
+  const equippedArr = [weapon, bow, helmet, armor, offhand, ring];
+  const avgMastery =
+    equippedArr.reduce((sum, it) => sum + (getDifficultyConfig(it?.diffId).gearMastery || 0), 0) / 6;
 
   const sharpBonus = getEnchantValue(weapon, 'sharpness');
   const ricochetBonus = getEnchantValue(bow, 'ricochet');
@@ -413,33 +439,39 @@ export function computePlayerStats(save, clampForCoop = false) {
   const fortuneBonus = getEnchantValue(ring, 'fortune');
   const ferocityBonus = getEnchantValue(ring, 'ferocity');
 
-  const globalDmgMult = 1 + (oTmpl.damageBonus || 0) + (rTmpl.damageBonus || 0) + surgeBonus;
-  const meleeDamage = Math.round((wTmpl.baseDamage + wP * 1.18 + level * 1.5) * (1 + sharpBonus) * globalDmgMult);
-  const bowDamage = Math.round((bTmpl.baseDamage + bP * 0.98 + level * 1.15) * (1 + ricochetBonus) * globalDmgMult);
+  const globalDmgMult = (1 + (oTmpl.damageBonus || 0) + (rTmpl.damageBonus || 0) + surgeBonus) * (1 + avgMastery);
+  const meleeDamage = Math.round((wTmpl.baseDamage + wP * 1.25 + level * 1.6) * (1 + sharpBonus) * globalDmgMult);
+  const bowDamage = Math.round((bTmpl.baseDamage + bP * 1.05 + level * 1.25) * (1 + ricochetBonus) * globalDmgMult);
 
   const rawHp =
-    aTmpl.baseHp +
-    (hTmpl.baseHp || 24) +
-    (oTmpl.baseHp || 20) +
-    (rTmpl.baseHp || 16) +
-    (aP * 3.8 + hP * 1.4 + oP * 1.2 + rP * 0.8) +
-    level * 9;
+    (aTmpl.baseHp +
+      (hTmpl.baseHp || 24) +
+      (oTmpl.baseHp || 20) +
+      (rTmpl.baseHp || 16) +
+      (aP * 4.2 + hP * 1.6 + oP * 1.4 + rP * 1.0) +
+      level * 10) *
+    (1 + avgMastery * 0.75);
   const maxHp = Math.round(rawHp * (1 + wisdomBonus));
 
   const damageReduction = Math.min(
-    0.7,
+    0.74,
     (aTmpl.damageReduction || 0) +
       (hTmpl.damageReduction || 0) +
       (oTmpl.damageReduction || 0) +
       protBonus +
-      bulwarkBonus
+      bulwarkBonus +
+      Math.min(0.12, avgMastery * 0.18)
   );
 
   const moveSpeed = 6.35 * (1 + (aTmpl.moveBonus || 0) + (rTmpl.moveBonus || 0));
-  const cdr = Math.min(0.48, (hTmpl.cdr || 0) + (oTmpl.cdr || 0) + focusBonus);
+  const cdr = Math.min(0.5, (hTmpl.cdr || 0) + (oTmpl.cdr || 0) + focusBonus);
   const critChance = Math.min(
-    0.65,
-    getEnchantValue(weapon, 'crit') + (hTmpl.critBonus || 0) + (rTmpl.critBonus || 0) + ferocityBonus
+    0.72,
+    getEnchantValue(weapon, 'crit') +
+      (hTmpl.critBonus || 0) +
+      (rTmpl.critBonus || 0) +
+      ferocityBonus +
+      Math.min(0.12, avgMastery * 0.16)
   );
 
   return {
@@ -470,6 +502,7 @@ export function computePlayerStats(save, clampForCoop = false) {
     armorTemplateId: aTmpl.templateId,
     offhandTemplateId: oTmpl.templateId,
     powerScore: Math.round((wP + bP + hP + aP + oP + rP) / 6),
+    gearMasteryPct: Math.round(avgMastery * 100),
   };
 }
 
@@ -478,7 +511,7 @@ export function buildPublicProfile(save) {
   return {
     name: save.name,
     colorIdx: save.colorIdx,
-    level: Math.min(60, save.level),
+    level: Math.min(200, save.level),
     weaponTemplateId: stats.weaponTemplateId,
     weaponRarity: stats.weaponRarity,
     bowTemplateId: stats.bowTemplateId,
@@ -506,12 +539,13 @@ export function upgradeItemEnchant(save, itemId, enchantIdx) {
 export function forgeUpgradeItem(save, itemId) {
   const item = save.inventory.find((i) => i.id === itemId);
   if (!item) return { ok: false, reason: '找不到裝備' };
-  const cost = Math.round(18 + item.power * 1.35);
+  const gain = Math.max(5, Math.round(item.power * 0.08));
+  const cost = Math.round(18 + item.power * 1.15);
   if (save.emeralds < cost) return { ok: false, reason: `需要 ${cost} 綠寶石` };
   save.emeralds -= cost;
-  item.power += 5;
+  item.power += gain;
   writeLocalSave(save);
-  return { ok: true, cost };
+  return { ok: true, cost, gain };
 }
 
 export function salvageItem(save, itemId) {
@@ -543,14 +577,28 @@ export function buyConsumable(save, consumableId) {
   return { ok: true, def };
 }
 
-export function buyMysteryBox(save, floor = 1) {
-  const price = Math.round(38 + floor * 10);
+export function getShopBoxPrices(floor = 1, diffId = 'normal') {
+  const diff = getDifficultyConfig(diffId);
+  const mult = Math.max(0.85, Math.pow(diff.lootPowerMult || 1, 0.72));
+  return {
+    mystery: Math.round((38 + floor * 12) * mult),
+    weapon: Math.round((32 + floor * 10) * mult),
+    mythic: Math.round((115 + floor * 26) * mult),
+  };
+}
+
+export function buyMysteryBox(save, floor = 1, diffId = null) {
+  const activeDiff = diffId || save.difficulty || 'normal';
+  const targetFloor = Math.max(floor, save.highestFloor);
+  const price = getShopBoxPrices(targetFloor, activeDiff).mystery;
   if (save.emeralds < price) return { ok: false, reason: `需要 ${price} 綠寶石` };
   save.emeralds -= price;
   const slot = EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)];
+  const diff = getDifficultyConfig(activeDiff);
   const r = Math.random();
-  const forced = r < 0.34 ? 'unique' : 'rare';
-  const item = generateItem(slot, Math.max(floor, save.highestFloor), forced);
+  const mythicP = Math.min(0.28, 0.04 + (diff.mythicBonus || 0) * 0.6);
+  const forced = r < mythicP ? 'mythic' : r < mythicP + 0.42 ? 'unique' : 'rare';
+  const item = generateItem(slot, targetFloor, forced, activeDiff);
   save.inventory.push(item);
   if (save.inventory.length > 72) {
     const dropIdx = save.inventory.findIndex((i) => save.equipped[i.slot] !== i.id);
@@ -560,13 +608,17 @@ export function buyMysteryBox(save, floor = 1) {
   return { ok: true, item, price };
 }
 
-export function buyWeaponBox(save, floor = 1) {
-  const price = Math.round(30 + floor * 8);
+export function buyWeaponBox(save, floor = 1, diffId = null) {
+  const activeDiff = diffId || save.difficulty || 'normal';
+  const targetFloor = Math.max(floor, save.highestFloor);
+  const price = getShopBoxPrices(targetFloor, activeDiff).weapon;
   if (save.emeralds < price) return { ok: false, reason: `需要 ${price} 綠寶石` };
   save.emeralds -= price;
+  const diff = getDifficultyConfig(activeDiff);
   const r = Math.random();
-  const forced = r < 0.1 ? 'mythic' : r < 0.42 ? 'unique' : r < 0.82 ? 'rare' : 'common';
-  const item = generateItem('weapon', Math.max(floor, save.highestFloor), forced);
+  const mythicP = Math.min(0.32, 0.1 + (diff.mythicBonus || 0) * 0.65);
+  const forced = r < mythicP ? 'mythic' : r < mythicP + 0.42 ? 'unique' : 'rare';
+  const item = generateItem('weapon', targetFloor, forced, activeDiff);
   save.inventory.push(item);
   if (save.inventory.length > 72) {
     const dropIdx = save.inventory.findIndex((i) => save.equipped[i.slot] !== i.id);
@@ -576,13 +628,17 @@ export function buyWeaponBox(save, floor = 1) {
   return { ok: true, item, price };
 }
 
-export function buyMythicBox(save, floor = 1) {
-  const price = Math.round(110 + floor * 22);
+export function buyMythicBox(save, floor = 1, diffId = null) {
+  const activeDiff = diffId || save.difficulty || 'normal';
+  const targetFloor = Math.max(floor, save.highestFloor);
+  const price = getShopBoxPrices(targetFloor, activeDiff).mythic;
   if (save.emeralds < price) return { ok: false, reason: `需要 ${price} 綠寶石` };
   save.emeralds -= price;
   const slot = EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)];
-  const forced = Math.random() < 0.38 ? 'mythic' : 'unique';
-  const item = generateItem(slot, Math.max(floor, save.highestFloor), forced);
+  const diff = getDifficultyConfig(activeDiff);
+  const mythicP = Math.min(0.75, 0.38 + (diff.mythicBonus || 0) * 0.85);
+  const forced = Math.random() < mythicP ? 'mythic' : 'unique';
+  const item = generateItem(slot, targetFloor, forced, activeDiff);
   save.inventory.push(item);
   if (save.inventory.length > 72) {
     const dropIdx = save.inventory.findIndex((i) => save.equipped[i.slot] !== i.id);

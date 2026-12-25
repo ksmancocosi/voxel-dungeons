@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARTIFACTS, CONSUMABLES, ENEMY_TYPES, EQUIP_SLOTS, RARITIES } from './config.js';
+import { ARTIFACTS, CONSUMABLES, DIFFICULTIES, ENEMY_TYPES, EQUIP_SLOTS, RARITIES, getDifficultyConfig } from './config.js';
 import { sfx } from './audio.js';
 import {
   buildPublicProfile,
@@ -32,6 +32,41 @@ import { InputController } from './controls.js';
 import { CoopNetwork } from './network.js';
 import { UIManager } from './ui.js';
 
+// Shared GPU geometries/materials for high-frequency VFX to prevent mobile WebGL VRAM leaks
+const SHARED_PARTICLE_GEO = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+SHARED_PARTICLE_GEO.userData.sharedGeo = true;
+const SHARED_RING_GEO = new THREE.RingGeometry(0.4, 0.78, 22);
+SHARED_RING_GEO.userData.sharedGeo = true;
+const PARTICLE_MAT_CACHE = new Map();
+function getSharedParticleMat(colorHex) {
+  const key = Number(colorHex) || 0xffffff;
+  if (!PARTICLE_MAT_CACHE.has(key)) {
+    const mat = new THREE.MeshBasicMaterial({ color: key });
+    mat.userData.sharedMat = true;
+    PARTICLE_MAT_CACHE.set(key, mat);
+  }
+  return PARTICLE_MAT_CACHE.get(key);
+}
+
+// Safely dispose non-shared geometries, materials, and InstancedMesh GPU buffers (never touches cached CanvasTextures)
+function disposeObject3D(root) {
+  if (!root) return;
+  root.traverse((obj) => {
+    if (obj.geometry && !obj.geometry.userData?.sharedGeo) {
+      obj.geometry.dispose();
+    }
+    if (obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (m && !m.userData?.sharedMat) m.dispose();
+      }
+    }
+    if (obj.isInstancedMesh && typeof obj.dispose === 'function') {
+      obj.dispose();
+    }
+  });
+}
+
 function lerpAngle(current, target, t) {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (diff < -Math.PI) diff += Math.PI * 2;
@@ -45,6 +80,8 @@ class VoxelDungeonsGame {
 
     this.started = false;
     this.floor = 1;
+    this.difficulty = DIFFICULTIES[this.save.difficulty] ? this.save.difficulty : 'normal';
+    this.contextLost = false;
     this.seed = Math.floor(10000 + Math.random() * 89999);
     this.runKills = 0;
     this.runEmeralds = 0;
@@ -93,13 +130,43 @@ class VoxelDungeonsGame {
 
   _initThree() {
     const canvas = document.getElementById('game-canvas');
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches;
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: !isCoarsePointer,
+      powerPreference: 'high-performance',
+    });
+    // Cap DPR at 1.5 on mobile phones (S24 Ultra DPR=3) to cut framebuffer VRAM by >44% and prevent WebGL OOM white screen!
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarsePointer ? 1.5 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.16;
+
+    // Graceful mobile WebGL context-loss recovery so screen NEVER stays permanently white!
+    canvas.addEventListener(
+      'webglcontextlost',
+      (e) => {
+        e.preventDefault();
+        this.contextLost = true;
+        this.ui?.toast('⚠️ 偵測到手機圖形暫時重置，正在自動恢復畫面...', 'warn');
+      },
+      false
+    );
+    canvas.addEventListener(
+      'webglcontextrestored',
+      () => {
+        this.contextLost = false;
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarsePointer ? 1.5 : 2));
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.needsUpdate = true;
+        this._recoverVisualsAfterContextRestore();
+        this.ui?.toast('✅ 3D 畫面已自動恢復正常！', 'good');
+      },
+      false
+    );
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x181c18);
@@ -118,7 +185,7 @@ class VoxelDungeonsGame {
     this.sunLight = new THREE.DirectionalLight(0xffe6c4, 1.75);
     this.sunLight.position.set(16, 26, 12);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.mapSize.set(isCoarsePointer ? 768 : 1024, isCoarsePointer ? 768 : 1024);
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 70;
     const d = 22;
@@ -138,14 +205,108 @@ class VoxelDungeonsGame {
     window.addEventListener('resize', () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      if (!this.contextLost) this.renderer.setSize(window.innerWidth, window.innerHeight);
     });
+  }
+
+  _recoverVisualsAfterContextRestore() {
+    if (!this.dungeon) return;
+    // Rebuild GPU meshes in-place while preserving all live game state (HP, switches, chests, enemies)
+    disposeObject3D(this.worldGroup);
+    this.worldGroup.clear();
+    this.projectiles = [];
+    this.vfx = [];
+    this.particles = [];
+
+    this.dungeonVisuals = buildDungeonMesh(this.dungeon);
+    this.worldGroup.add(this.dungeonVisuals.group);
+    if (this.secretOpen && this.dungeonVisuals.gateGroup) {
+      this.dungeonVisuals.gateGroup.position.y = -3.2;
+    }
+    if (this.portalOpen && this.dungeonVisuals.portalCore) {
+      this.dungeonVisuals.portalCore.visible = true;
+      this.dungeonVisuals.portalLight.intensity = 3.8;
+    }
+
+    for (const ch of this.chests.values()) {
+      const vis = buildChestMesh();
+      vis.root.position.set(ch.x, 0, ch.z);
+      vis.setOpened(ch.opened);
+      ch.visual = vis;
+      this.worldGroup.add(vis.root);
+    }
+    this.switches.forEach((sw) => {
+      const vis = buildSwitchMesh();
+      vis.root.position.set(sw.x, 0, sw.z);
+      vis.setActivated(sw.activated);
+      sw.visual = vis;
+      this.worldGroup.add(vis.root);
+    });
+    this.traps.forEach((tr) => {
+      if (tr.kind === 'mine' && tr.exploded) {
+        tr.visual = null;
+        return;
+      }
+      let vis = null;
+      if (tr.kind === 'spike') vis = buildSpikeTrapMesh();
+      else if (tr.kind === 'turret') vis = buildDartTurretMesh(tr.dirX, tr.dirZ);
+      else if (tr.kind === 'mine') vis = buildMineTrapMesh();
+      if (vis) {
+        vis.root.position.set(tr.x, 0, tr.z);
+        tr.visual = vis;
+        this.worldGroup.add(vis.root);
+      }
+    });
+    for (const pl of this.players.values()) {
+      const gear = pl.isLocal ? this._extractGear(buildPublicProfile(this.save)) : this._extractGear(pl);
+      const vis = buildVoxelHero(pl.colorIdx, gear);
+      vis.root.position.set(pl.x, 0, pl.z);
+      vis.root.rotation.y = pl.rotY;
+      pl.visual = vis;
+      this.worldGroup.add(vis.root);
+    }
+    for (const en of this.enemies.values()) {
+      if (en.hp <= 0) continue;
+      const vis = buildEnemyMesh(en.type, Boolean(en.isElite));
+      vis.root.position.set(en.x, 0, en.z);
+      vis.root.rotation.y = en.rotY;
+      vis.setHpRatio(en.hp / Math.max(1, en.maxHp));
+      en.visual = vis;
+      this.worldGroup.add(vis.root);
+    }
+    for (const drop of this.drops.values()) {
+      const vis = buildLootDropMesh(drop);
+      vis.root.position.set(drop.x, 0, drop.z);
+      drop.visual = vis;
+      this.worldGroup.add(vis.root);
+    }
+  }
+
+  _setDifficulty(diffId, reloadNow = true) {
+    if (!DIFFICULTIES[diffId]) return;
+    if (this.net.mode === 'client') {
+      this.ui.toast('連線模式由房主決定地牢難度', 'warn');
+      return;
+    }
+    this.difficulty = diffId;
+    this.save.difficulty = diffId;
+    writeLocalSave(this.save);
+    const dCfg = getDifficultyConfig(diffId);
+    this.ui.syncTitleProfile(this.save);
+    if (reloadNow) {
+      this._loadFloor(this.floor, Math.floor(10000 + Math.random() * 89999));
+      if (this.started) {
+        this.ui.toast(`🔥 已切換難度：【${dCfg.label}】（怪血 ${dCfg.hpMult}× · 裝力 ${dCfg.lootPowerMult}×）`, 'warn');
+      }
+    }
   }
 
   _initUI() {
     this.ui = new UIManager({
       getSave: () => this.save,
       getFloor: () => this.floor,
+      getDifficulty: () => this.difficulty,
+      onChangeDifficulty: (diffId) => this._setDifficulty(diffId, true),
       onStartSolo: () => {
         this.started = true;
         sfx.init();
@@ -160,6 +321,7 @@ class VoxelDungeonsGame {
       },
       onApplySave: (newSave) => {
         this.save = newSave;
+        this.difficulty = DIFFICULTIES[newSave.difficulty] ? newSave.difficulty : 'normal';
         sfx.setMuted(this.save.muted);
         this._rebuildLocalHeroVisual();
         this.ui.syncTitleProfile(this.save);
@@ -397,6 +559,7 @@ class VoxelDungeonsGame {
     me.artifacts = this.save.equipped.artifacts;
     const pos = { x: me.x, z: me.z, rotY: me.rotY };
     this.worldGroup.remove(me.visual.root);
+    disposeObject3D(me.visual.root);
     me.visual = buildVoxelHero(me.colorIdx, this._extractGear(profile));
     me.visual.root.position.set(pos.x, 0, pos.z);
     me.visual.root.rotation.y = pos.rotY;
@@ -405,6 +568,7 @@ class VoxelDungeonsGame {
   }
 
   _clearWorldEntities() {
+    disposeObject3D(this.worldGroup);
     this.worldGroup.clear();
     this.enemies.clear();
     this.chests.clear();
@@ -540,6 +704,7 @@ class VoxelDungeonsGame {
         type: 'floor_init',
         floor: this.floor,
         seed: this.seed,
+        difficulty: this.difficulty,
         players: this._serializePlayersRoster(),
         swMask: 0,
         secretOpen: false,
@@ -552,23 +717,42 @@ class VoxelDungeonsGame {
     }
   }
 
-  _spawnEnemy(type, x, z, aggroNow = false) {
+  _spawnEnemy(type, x, z, aggroNow = false, forceElite = null) {
     const cfg = ENEMY_TYPES[type] || ENEMY_TYPES.zombie;
     const isBoss = Boolean(cfg.boss);
-    const floorScale = isBoss ? 1 + (this.floor - 1) * 0.55 : 1 + (this.floor - 1) * 0.42;
-    const squadScale = 1 + (this.players.size - 1) * (isBoss ? 0.45 : 0.35);
-    const maxHp = Math.round(cfg.maxHp * floorScale * squadScale);
+    const diff = getDifficultyConfig(this.difficulty);
+    const isElite =
+      forceElite !== null ? Boolean(forceElite) : !isBoss && !aggroNow && Math.random() < (diff.eliteChance || 0.1);
+
+    // Steep exponential floor scaling + 14-tier difficulty multipliers + elite affixes!
+    const floorHpMult = Math.pow(isBoss ? 1.56 : 1.52, Math.max(0, this.floor - 1));
+    const floorDmgMult = Math.pow(isBoss ? 1.32 : 1.3, Math.max(0, this.floor - 1));
+    const squadScale = 1 + (this.players.size - 1) * (isBoss ? 0.55 : 0.4);
+    const eliteHpMult = isElite ? 2.15 : 1.0;
+    const eliteDmgMult = isElite ? 1.42 : 1.0;
+
+    const maxHp = Math.max(20, Math.round(cfg.maxHp * floorHpMult * diff.hpMult * squadScale * eliteHpMult));
+    const damage = Math.max(6, Math.round(cfg.damage * floorDmgMult * diff.dmgMult * eliteDmgMult));
+    const armorReduction = Math.min(
+      0.66,
+      (cfg.armorReduction || 0) + (diff.armorBonus || 0) + Math.min(0.18, (this.floor - 1) * 0.025) + (isElite ? 0.1 : 0)
+    );
+    const speed = cfg.speed * (diff.speedMult || 1.0) * (isElite ? 1.08 : 1.0);
+
     const eid = `e_${this.nextEntityId++}`;
-    const visual = buildEnemyMesh(type);
+    const visual = buildEnemyMesh(type, isElite);
     visual.root.position.set(x, 0, z);
     visual.setHpRatio(1);
     this.worldGroup.add(visual.root);
 
+    const baseName = isBoss ? this.dungeon.biome.bossTitle : cfg.name;
     const enemy = {
       id: eid,
       type,
-      name: isBoss ? this.dungeon.biome.bossTitle : cfg.name,
+      name: isElite ? `★精英 ${baseName}` : baseName,
       isBoss,
+      isElite,
+      armorReduction,
       x,
       z,
       tx: x,
@@ -576,17 +760,17 @@ class VoxelDungeonsGame {
       rotY: 0,
       hp: maxHp,
       maxHp,
-      damage: Math.round(cfg.damage * (1 + (this.floor - 1) * (isBoss ? 0.3 : 0.25))),
-      speed: cfg.speed,
-      radius: cfg.radius,
-      attackCd: 0.6 + Math.random() * 0.7,
-      skillCd: 1.4 + Math.random() * 1.4,
+      damage,
+      speed,
+      radius: cfg.radius * (isElite ? 1.12 : 1.0),
+      attackCd: 0.45 + Math.random() * 0.55,
+      skillCd: 1.1 + Math.random() * 1.1,
       dashTimer: 0,
       dashDirX: 0,
       dashDirZ: 0,
-      fireballCd: 2.6,
-      summonCd: 9.0,
-      chargeCd: 5.5,
+      fireballCd: 2.2,
+      summonCd: 8.0,
+      chargeCd: 4.8,
       chargeTimer: 0,
       chargeDirX: 0,
       chargeDirZ: 0,
@@ -631,6 +815,7 @@ class VoxelDungeonsGame {
         type: 'floor_init',
         floor: this.floor,
         seed: this.seed,
+        difficulty: this.difficulty,
         players: this._serializePlayersRoster(),
         portalOpen: this.portalOpen,
         swMask: this._getSwitchMask(),
@@ -676,12 +861,12 @@ class VoxelDungeonsGame {
       offhandTemplateId: profile?.offhandTemplateId || 'oak_buckler',
       artifacts: Array.isArray(profile?.artifacts) ? profile.artifacts.slice(0, 3) : ['totem', 'shockwave', 'frost_nova'],
       stats: {
-        meleeDamage: Math.max(10, Math.min(480, Number(st.meleeDamage) || 28)),
-        bowDamage: Math.max(8, Math.min(420, Number(st.bowDamage) || 22)),
-        maxHp: Math.max(80, Math.min(2200, Number(st.maxHp) || 220)),
-        damageReduction: Math.max(0, Math.min(0.7, Number(st.damageReduction) || 0.1)),
-        moveSpeed: Math.max(4, Math.min(9.8, Number(st.moveSpeed) || 6.35)),
-        cdr: Math.max(0, Math.min(0.48, Number(st.cdr) || 0)),
+        meleeDamage: Math.max(10, Math.min(35000, Number(st.meleeDamage) || 28)),
+        bowDamage: Math.max(8, Math.min(30000, Number(st.bowDamage) || 22)),
+        maxHp: Math.max(80, Math.min(120000, Number(st.maxHp) || 220)),
+        damageReduction: Math.max(0, Math.min(0.76, Number(st.damageReduction) || 0.1)),
+        moveSpeed: Math.max(4, Math.min(10.5, Number(st.moveSpeed) || 6.35)),
+        cdr: Math.max(0, Math.min(0.52, Number(st.cdr) || 0)),
         emeraldBonus: Math.max(0, Math.min(1.5, Number(st.emeraldBonus) || 0)),
         attackSpeed: Math.max(0.6, Math.min(2.2, Number(st.attackSpeed) || 1.0)),
         attackRange: Math.max(1.8, Math.min(3.6, Number(st.attackRange) || 2.55)),
@@ -689,7 +874,7 @@ class VoxelDungeonsGame {
         bowCooldown: Math.max(0.24, Math.min(1.0, Number(st.bowCooldown) || 0.46)),
         bowSpeed: Math.max(16, Math.min(36, Number(st.bowSpeed) || 24)),
         leech: Math.max(0, Math.min(0.18, Number(st.leech) || 0)),
-        critChance: Math.max(0, Math.min(0.65, Number(st.critChance) || 0)),
+        critChance: Math.max(0, Math.min(0.75, Number(st.critChance) || 0)),
         lightningMult: Math.max(0, Math.min(1.2, Number(st.lightningMult) || 0)),
         multishotChance: Math.max(0, Math.min(0.75, Number(st.multishotChance) || 0)),
         swiftfootBonus: Math.max(0, Math.min(0.6, Number(st.swiftfootBonus) || 0)),
@@ -709,6 +894,9 @@ class VoxelDungeonsGame {
     if (msg.type === 'floor_init') {
       this.floor = msg.floor;
       this.seed = msg.seed;
+      if (msg.difficulty && DIFFICULTIES[msg.difficulty]) {
+        this.difficulty = msg.difficulty;
+      }
       this.players.clear();
       this._clearWorldEntities();
       this.dungeon = generateDungeonData(msg.seed, msg.floor);
@@ -793,6 +981,7 @@ class VoxelDungeonsGame {
     for (const [pid, pl] of this.players.entries()) {
       if (!seenPlayers.has(pid) && !pl.isLocal) {
         this.worldGroup.remove(pl.visual.root);
+        disposeObject3D(pl.visual.root);
         this.players.delete(pid);
       }
     }
@@ -803,14 +992,17 @@ class VoxelDungeonsGame {
       let en = this.enemies.get(es.id);
       if (!en) {
         const cfg = ENEMY_TYPES[es.t] || ENEMY_TYPES.zombie;
-        const visual = buildEnemyMesh(es.t);
+        const isElite = Boolean(es.el);
+        const visual = buildEnemyMesh(es.t, isElite);
         visual.root.position.set(es.x, 0, es.z);
         this.worldGroup.add(visual.root);
+        const baseName = cfg.boss ? this.dungeon.biome.bossTitle : cfg.name;
         en = {
           id: es.id,
           type: es.t,
-          name: cfg.boss ? this.dungeon.biome.bossTitle : cfg.name,
+          name: isElite ? `★精英 ${baseName}` : baseName,
           isBoss: Boolean(cfg.boss),
+          isElite,
           x: es.x,
           z: es.z,
           tx: es.x,
@@ -841,6 +1033,7 @@ class VoxelDungeonsGame {
     for (const [eid, en] of this.enemies.entries()) {
       if (!seenEnemies.has(eid)) {
         this.worldGroup.remove(en.visual.root);
+        disposeObject3D(en.visual.root);
         this.enemies.delete(eid);
       }
     }
@@ -1408,12 +1601,13 @@ class VoxelDungeonsGame {
   _damageEnemy(enemy, dmg, attacker, isCrit, dirX, dirZ, knockback, clsOverride = '') {
     if (enemy.hp <= 0) return;
     const cfg = ENEMY_TYPES[enemy.type] || ENEMY_TYPES.zombie;
-    const mitigated = cfg.armorReduction ? Math.max(2, Math.round(dmg * (1 - cfg.armorReduction))) : dmg;
+    const armorRed = enemy.armorReduction ?? cfg.armorReduction ?? 0;
+    const mitigated = armorRed > 0 ? Math.max(2, Math.round(dmg * (1 - armorRed))) : dmg;
     enemy.hp -= mitigated;
     enemy.aggro = true;
     enemy.flashTimer = 0.13;
 
-    const kbMult = cfg.knockbackResist ?? 1.0;
+    const kbMult = (cfg.knockbackResist ?? 1.0) * (enemy.isElite ? 0.5 : 1.0);
     if (!enemy.isBoss && knockback > 0 && kbMult > 0) {
       moveWithSlide(this.dungeon, enemy, dirX * knockback * kbMult, dirZ * knockback * kbMult, enemy.radius);
     }
@@ -1421,7 +1615,7 @@ class VoxelDungeonsGame {
     const cls = clsOverride || (isCrit ? 'crit' : '');
     const label = cfg.armorReduction ? `🛡️${mitigated}${isCrit ? '!' : ''}` : isCrit ? `${mitigated}!` : `${mitigated}`;
     this._broadcastAndShowDmg(enemy.x, enemy.z, label, cls);
-    this._spawnVoxelBurst(enemy.x, 1.05, enemy.z, isCrit ? 0xffd047 : cls === 'frost' ? 0x99f0ff : 0xe3dcd0, isCrit ? 9 : 5);
+    this._spawnVoxelBurst(enemy.x, 1.05, enemy.z, isCrit ? 0xffd047 : cls === 'frost' ? 0x99f0ff : 0xe3dcd0, isCrit ? 7 : 4);
 
     if (attacker?.isLocal) {
       sfx.hit(isCrit);
@@ -1444,11 +1638,15 @@ class VoxelDungeonsGame {
   }
 
   _onEnemyKilled(enemy, killer) {
-    this._spawnVoxelBurst(enemy.x, 1.0, enemy.z, enemy.isBoss ? 0xff5929 : 0x69b865, enemy.isBoss ? 24 : 10);
+    this._spawnVoxelBurst(enemy.x, 1.0, enemy.z, enemy.isBoss ? 0xff5929 : enemy.isElite ? 0xffd24c : 0x69b865, enemy.isBoss ? 18 : enemy.isElite ? 12 : 7);
     this.worldGroup.remove(enemy.visual.root);
+    disposeObject3D(enemy.visual.root);
     this.enemies.delete(enemy.id);
 
     const cfg = ENEMY_TYPES[enemy.type] || ENEMY_TYPES.zombie;
+    const diff = getDifficultyConfig(this.difficulty);
+    const floorRewardMult = Math.pow(1.22, Math.max(0, this.floor - 1));
+    const eliteBonus = enemy.isElite ? 2.2 : 1.0;
 
     if (killer && killer.stats.leech > 0 && !killer.dead) {
       const heal = Math.round(killer.maxHp * killer.stats.leech);
@@ -1456,28 +1654,34 @@ class VoxelDungeonsGame {
       this._broadcastAndShowDmg(killer.x, killer.z, `+${heal}`, 'heal');
     }
 
-    this._grantLocalReward({ xp: cfg.xp, kill: true });
-    this.net.broadcast({ type: 'reward', xp: cfg.xp, kill: true });
+    const xpGain = Math.max(5, Math.round(cfg.xp * floorRewardMult * (diff.rewardMult || 1) * eliteBonus));
+    this._grantLocalReward({ xp: xpGain, kill: true });
+    this.net.broadcast({ type: 'reward', xp: xpGain, kill: true });
 
-    const emAmount = cfg.emeralds[0] + Math.floor(Math.random() * (cfg.emeralds[1] - cfg.emeralds[0] + 1));
+    const rawEm = cfg.emeralds[0] + Math.floor(Math.random() * (cfg.emeralds[1] - cfg.emeralds[0] + 1));
+    const emAmount = Math.max(2, Math.round(rawEm * floorRewardMult * (diff.rewardMult || 1) * eliteBonus));
     this._spawnDrop({ kind: 'emerald', amount: emAmount, x: enemy.x, z: enemy.z });
 
-    if (Math.random() < (enemy.isBoss ? 1.0 : 0.16)) {
+    if (Math.random() < (enemy.isBoss ? 1.0 : enemy.isElite ? 0.45 : 0.16)) {
       const consIds = Object.keys(CONSUMABLES);
       const cid = consIds[Math.floor(Math.random() * consIds.length)];
       this._spawnDrop({ kind: 'consumable', consumableId: cid, x: enemy.x - 0.65, z: enemy.z + 0.65 });
     }
 
-    const dropChance = enemy.isBoss ? 1.0 : 0.25;
+    const dropChance = enemy.isBoss ? 1.0 : enemy.isElite ? 0.85 : 0.26;
     if (Math.random() < dropChance) {
       const slot = this._pickDropSlot();
       let forced = null;
       if (enemy.isBoss) {
-        const mythicChance = this.floor >= 3 ? Math.min(0.4, 0.22 + (this.floor - 3) * 0.06) : 0.06;
+        const mythicChance = Math.min(0.72, (this.floor >= 3 ? 0.24 + (this.floor - 3) * 0.07 : 0.08) + (diff.mythicBonus || 0));
         const r = Math.random();
-        forced = r < mythicChance ? 'mythic' : r < mythicChance + 0.6 ? 'unique' : 'rare';
+        forced = r < mythicChance ? 'mythic' : r < mythicChance + 0.65 ? 'unique' : 'rare';
+      } else if (enemy.isElite) {
+        const eliteMythic = Math.min(0.45, (this.floor >= 2 ? 0.04 + (this.floor - 2) * 0.03 : 0.02) + (diff.mythicBonus || 0) * 0.8);
+        const r = Math.random();
+        forced = r < eliteMythic ? 'mythic' : r < eliteMythic + 0.46 ? 'unique' : 'rare';
       }
-      const item = generateItem(slot, this.floor, forced);
+      const item = generateItem(slot, this.floor, forced, this.difficulty);
       this._spawnDrop({
         kind: 'item',
         item,
@@ -1485,18 +1689,18 @@ class VoxelDungeonsGame {
         z: enemy.z + (Math.random() - 0.5) * 1.1,
       });
       if (item.rarity === 'mythic') {
-        this.ui.toast('🔴 地上爆出神話紅裝光柱！！快去撿取！', 'warn');
+        this.ui.toast(`🔴 地上爆出【${diff.shortLabel}】神話紅裝光柱！！快去撿取！`, 'warn');
         sfx.loot('mythic');
       }
 
       if (enemy.isBoss) {
-        const wMythicChance = this.floor >= 3 ? 0.22 : 0.05;
+        const wMythicChance = Math.min(0.65, (this.floor >= 3 ? 0.22 : 0.07) + (diff.mythicBonus || 0));
         const wr = Math.random();
-        const wForced = wr < wMythicChance ? 'mythic' : wr < wMythicChance + 0.55 ? 'unique' : 'rare';
-        const bonusItem = generateItem('weapon', this.floor, wForced);
+        const wForced = wr < wMythicChance ? 'mythic' : wr < wMythicChance + 0.58 ? 'unique' : 'rare';
+        const bonusItem = generateItem('weapon', this.floor, wForced, this.difficulty);
         this._spawnDrop({ kind: 'item', item: bonusItem, x: enemy.x + 1.0, z: enemy.z - 0.8 });
         if (bonusItem.rarity === 'mythic') {
-          this.ui.toast('🔴 Boss 掉出神話級紅裝武器！！', 'warn');
+          this.ui.toast(`🔴 Boss 掉出【${diff.shortLabel}】神話級紅裝武器！！`, 'warn');
           sfx.loot('mythic');
         }
       }
@@ -1538,6 +1742,11 @@ class VoxelDungeonsGame {
   }
 
   _spawnSlashVfx(x, z, rotY, color, range, fullCircle = false, style = 'sword') {
+    if (this.vfx.length >= 48) {
+      const oldest = this.vfx.shift();
+      this.worldGroup.remove(oldest.mesh);
+      disposeObject3D(oldest.mesh);
+    }
     const mesh = buildSlashArcMesh(color, range, fullCircle, style);
     if (style === 'whip' || style === 'spear') {
       mesh.position.set(x, 0, z);
@@ -1558,8 +1767,13 @@ class VoxelDungeonsGame {
   }
 
   _spawnRingVfx(x, z, color, maxRadius) {
+    if (this.vfx.length >= 48) {
+      const oldest = this.vfx.shift();
+      this.worldGroup.remove(oldest.mesh);
+      disposeObject3D(oldest.mesh);
+    }
     const mesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.4, 0.78, 26),
+      SHARED_RING_GEO,
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
@@ -1582,7 +1796,7 @@ class VoxelDungeonsGame {
     );
     pillar.position.y = 0.58;
     const aura = new THREE.Mesh(
-      new THREE.RingGeometry(3.4, 3.65, 28),
+      new THREE.RingGeometry(3.4, 3.65, 24),
       new THREE.MeshBasicMaterial({ color: 0x52ff9b, transparent: true, opacity: 0.45, side: THREE.DoubleSide })
     );
     aura.rotation.x = -Math.PI / 2;
@@ -1593,11 +1807,15 @@ class VoxelDungeonsGame {
     this.vfx.push({ mesh: group, age: 0, maxAge: 4.2, type: 'totem' });
   }
 
-  _spawnVoxelBurst(x, y, z, colorHex, count = 7) {
-    const geo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
-    const mat = new THREE.MeshBasicMaterial({ color: colorHex });
-    for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(geo, mat);
+  _spawnVoxelBurst(x, y, z, colorHex, count = 6) {
+    const mat = getSharedParticleMat(colorHex);
+    const maxAllowed = Math.min(count, 14);
+    for (let i = 0; i < maxAllowed; i++) {
+      if (this.particles.length >= 88) {
+        const old = this.particles.shift();
+        this.worldGroup.remove(old.mesh);
+      }
+      const m = new THREE.Mesh(SHARED_PARTICLE_GEO, mat);
       m.position.set(x, y, z);
       const ang = Math.random() * Math.PI * 2;
       const spd = 2.2 + Math.random() * 4.5;
@@ -1608,7 +1826,7 @@ class VoxelDungeonsGame {
         vy: 3.2 + Math.random() * 3.8,
         vz: Math.sin(ang) * spd,
         age: 0,
-        maxAge: 0.38 + Math.random() * 0.22,
+        maxAge: 0.36 + Math.random() * 0.2,
       });
     }
   }
@@ -1845,14 +2063,15 @@ class VoxelDungeonsGame {
     }
 
     // Mechanical Traps: Spike traps, Dart Turrets, Explosive Rune Mines
-    const trapScale = 1 + (this.floor - 1) * 0.26;
+    const activeDiff = getDifficultyConfig(this.difficulty);
+    const trapScale = Math.pow(1.28, Math.max(0, this.floor - 1)) * (activeDiff.dmgMult || 1);
     for (const tr of this.traps) {
       if (tr.kind === 'spike') {
         const t = (this.elapsed + (tr.phase || 0)) % 4.0;
         if (t >= 2.7) {
           for (const p of alivePlayers) {
             if (p.rollTimer <= 0 && Math.hypot(p.x - tr.x, p.z - tr.z) < 1.05) {
-              this._damagePlayer(p, Math.round(16 * trapScale));
+              this._damagePlayer(p, Math.round(20 * trapScale));
             }
           }
         }
@@ -1872,7 +2091,7 @@ class VoxelDungeonsGame {
               z: sz,
               vx,
               vz,
-              damage: Math.round(18 * trapScale),
+              damage: Math.round(22 * trapScale),
               isEnemy: true,
               color: 0xff6238,
               life: 1.85,
@@ -1902,19 +2121,22 @@ class VoxelDungeonsGame {
           tr.fuse -= dt;
           if (tr.fuse <= 0) {
             tr.exploded = true;
-            if (tr.visual) this.worldGroup.remove(tr.visual.root);
+            if (tr.visual) {
+              this.worldGroup.remove(tr.visual.root);
+              disposeObject3D(tr.visual.root);
+            }
             this._spawnRingVfx(tr.x, tr.z, 0xff5522, 3.4);
-            this._spawnVoxelBurst(tr.x, 0.7, tr.z, 0xff9b38, 16);
+            this._spawnVoxelBurst(tr.x, 0.7, tr.z, 0xff9b38, 12);
             sfx.explode();
             this.screenShake = Math.max(this.screenShake, 0.34);
             this.net.broadcast({ type: 'event', kind: 'mine_boom', idx: tr.idx, x: tr.x, z: tr.z });
             alivePlayers.forEach((p) => {
               if (Math.hypot(p.x - tr.x, p.z - tr.z) <= 3.4) {
-                this._damagePlayer(p, Math.round(28 * trapScale));
+                this._damagePlayer(p, Math.round(34 * trapScale));
               }
             });
             // Mines also blast nearby monsters if players lure them in!
-            const enemyMineDmg = Math.round(75 * (1 + (this.floor - 1) * 0.4));
+            const enemyMineDmg = Math.round(120 * Math.pow(1.45, this.floor - 1) * (activeDiff.hpMult || 1) * 0.45);
             for (const en of [...this.enemies.values()]) {
               if (en.hp <= 0) continue;
               const dx = en.x - tr.x;
@@ -1955,31 +2177,42 @@ class VoxelDungeonsGame {
           const isVaultMythic = ch.tier === 'vault_mythic';
           const isVault = ch.tier === 'vault';
           sfx.loot(isVaultMythic ? 'mythic' : isVault ? 'unique' : ch.tier === 'rare' ? 'rare' : 'common');
-          this._spawnVoxelBurst(ch.x, 0.9, ch.z, isVaultMythic ? 0xff4238 : 0xffd24c, isVaultMythic ? 22 : 12);
+          this._spawnVoxelBurst(ch.x, 0.9, ch.z, isVaultMythic ? 0xff4238 : 0xffd24c, isVaultMythic ? 14 : 10);
 
-          const emBase = isVaultMythic ? 60 + this.floor * 12 : isVault ? 35 + this.floor * 8 : 15 + this.floor * 5;
+          const emBase = Math.round(
+            (isVaultMythic ? 65 + this.floor * 16 : isVault ? 38 + this.floor * 10 : 18 + this.floor * 6) *
+              (activeDiff.rewardMult || 1)
+          );
           this._spawnDrop({ kind: 'emerald', amount: emBase, x: ch.x - 0.65, z: ch.z + 0.75 });
 
           const pickSlot = () => (Math.random() < 0.55 ? 'weapon' : EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)]);
+          const mBonus = activeDiff.mythicBonus || 0;
           const primaryForced = isVaultMythic
-            ? Math.random() < 0.48
+            ? Math.random() < Math.min(0.85, 0.48 + mBonus)
               ? 'mythic'
               : 'unique'
             : isVault
-              ? Math.random() < 0.25
+              ? Math.random() < Math.min(0.7, 0.26 + mBonus)
                 ? 'mythic'
                 : 'unique'
               : ch.tier === 'rare'
-                ? Math.random() < 0.42
-                  ? 'unique'
-                  : 'rare'
+                ? Math.random() < Math.min(0.45, 0.1 + mBonus * 0.7)
+                  ? 'mythic'
+                  : Math.random() < 0.48
+                    ? 'unique'
+                    : 'rare'
                 : null;
-          const item = generateItem(pickSlot(), this.floor, primaryForced);
+          const item = generateItem(pickSlot(), this.floor, primaryForced, this.difficulty);
           this._spawnDrop({ kind: 'item', item, x: ch.x + 0.65, z: ch.z + 0.75 });
 
           let gotMythic = item.rarity === 'mythic';
           if (isVaultMythic) {
-            const bonusItem = generateItem(pickSlot(), this.floor, Math.random() < 0.28 ? 'mythic' : 'unique');
+            const bonusItem = generateItem(
+              pickSlot(),
+              this.floor,
+              Math.random() < Math.min(0.75, 0.3 + mBonus) ? 'mythic' : 'unique',
+              this.difficulty
+            );
             this._spawnDrop({ kind: 'item', item: bonusItem, x: ch.x, z: ch.z + 1.3 });
             if (bonusItem.rarity === 'mythic') gotMythic = true;
           }
@@ -1997,7 +2230,7 @@ class VoxelDungeonsGame {
 
           if (isVaultMythic) {
             this.ui.toast(
-              gotMythic ? '🔴 黃金祕境主寶箱噴出神話紅裝光柱！！快撿！' : '👑 開啟黃金祕境主寶箱！大量傳說神裝噴出！',
+              gotMythic ? `🔴 黃金祕境主寶箱噴出【${activeDiff.shortLabel}】神話紅裝光柱！！快撿！` : '👑 開啟黃金祕境主寶箱！大量傳說神裝噴出！',
               gotMythic ? 'warn' : 'good'
             );
           } else if (isVault) {
@@ -2047,7 +2280,7 @@ class VoxelDungeonsGame {
           } else if (drop.kind === 'item') {
             this._grantLocalReward({ item: drop.item });
             this.net.connections.forEach((_, peerId) => {
-              const peerCopy = generateItem(drop.item.slot, this.floor, drop.item.rarity);
+              const peerCopy = generateItem(drop.item.slot, this.floor, drop.item.rarity, this.difficulty);
               this.net.sendToPeer(peerId, { type: 'reward', item: peerCopy });
             });
           }
@@ -2056,6 +2289,7 @@ class VoxelDungeonsGame {
       }
       if (picked) {
         this.worldGroup.remove(drop.visual.root);
+        disposeObject3D(drop.visual.root);
         this.drops.delete(did);
       }
     }
@@ -2712,6 +2946,7 @@ class VoxelDungeonsGame {
 
       if (hit) {
         this.worldGroup.remove(pr.mesh);
+        disposeObject3D(pr.mesh);
         this.projectiles.splice(i, 1);
       }
     }
@@ -2722,6 +2957,7 @@ class VoxelDungeonsGame {
       const p = fx.age / fx.maxAge;
       if (p >= 1) {
         this.worldGroup.remove(fx.mesh);
+        disposeObject3D(fx.mesh);
         this.vfx.splice(i, 1);
         continue;
       }
@@ -2803,6 +3039,7 @@ class VoxelDungeonsGame {
         enemies: [...this.enemies.values()].map((e) => ({
           id: e.id,
           t: e.type,
+          el: e.isElite ? 1 : 0,
           x: Number(e.x.toFixed(2)),
           z: Number(e.z.toFixed(2)),
           r: Number(e.rotY.toFixed(2)),
@@ -2818,12 +3055,21 @@ class VoxelDungeonsGame {
   }
 
   _loop(now) {
-    const rawDt = Math.min(0.05, (now - this.lastTime) / 1000);
+    const rawDt = Math.max(0, Math.min(0.05, (now - this.lastTime) / 1000 || 0.016));
     this.lastTime = now;
+
+    if (this.contextLost) {
+      requestAnimationFrame((t) => this._loop(t));
+      return;
+    }
 
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt);
-      this.renderer.render(this.scene, this.camera);
+      try {
+        this.renderer.render(this.scene, this.camera);
+      } catch {
+        // Ignore transient WebGL context errors during hitstop
+      }
       requestAnimationFrame((t) => this._loop(t));
       return;
     }
@@ -2857,6 +3103,14 @@ class VoxelDungeonsGame {
 
     const me = this.getLocalPlayer();
     if (me) {
+      // NaN coordinate guard so camera can never jump to invalid infinity/white-void state
+      if (!Number.isFinite(me.x) || !Number.isFinite(me.z)) {
+        me.x = this.dungeon?.spawnPos?.x || 12;
+        me.z = this.dungeon?.spawnPos?.z || 12;
+      }
+      if (!Number.isFinite(this.camTarget.x) || !Number.isFinite(this.camTarget.z)) {
+        this.camTarget.set(me.x, 0, me.z);
+      }
       this.camTarget.x += (me.x - this.camTarget.x) * Math.min(1, dt * 8);
       this.camTarget.z += (me.z - this.camTarget.z) * Math.min(1, dt * 8);
       let sx = 0;
@@ -2879,6 +3133,7 @@ class VoxelDungeonsGame {
       const ch = getStoryForFloor(this.floor);
       const doneSw = this.switches.filter((s) => s.activated).length;
       const swLabel = this.secretOpen ? '✨黃金祕境已開' : `⚡符文機關 ${doneSw}/${this.switches.length}`;
+      const diffCfg = getDifficultyConfig(this.difficulty);
       const objective = this.portalOpen
         ? `Boss 已擊敗！前往傳送門 · ${swLabel}`
         : `${ch.chapterTitle} · 敵人 ${this.enemies.size} · ${swLabel}`;
@@ -2886,14 +3141,23 @@ class VoxelDungeonsGame {
       const biomeLabel = this.dungeon.layoutName
         ? `${this.dungeon.biome.name} · ${this.dungeon.layoutName}`
         : this.dungeon.biome.name;
-      this.ui.updateHud(this.save, me.hp, me.maxHp, this.floor, biomeLabel, objective, {
-        art0: me.artCd[0],
-        art1: me.artCd[1],
-        art2: me.artCd[2],
-        item: me.itemCd,
-        potion: me.potionCd,
-        roll: me.rollCd,
-      });
+      this.ui.updateHud(
+        this.save,
+        me.hp,
+        me.maxHp,
+        this.floor,
+        biomeLabel,
+        objective,
+        {
+          art0: me.artCd[0],
+          art1: me.artCd[1],
+          art2: me.artCd[2],
+          item: me.itemCd,
+          potion: me.potionCd,
+          roll: me.rollCd,
+        },
+        diffCfg
+      );
 
       this.ui.drawMinimap(
         this.dungeon,
@@ -2906,7 +3170,11 @@ class VoxelDungeonsGame {
       );
     }
 
-    this.renderer.render(this.scene, this.camera);
+    try {
+      this.renderer.render(this.scene, this.camera);
+    } catch {
+      // Prevent uncaught WebGL context error from stopping animation frame loop
+    }
     requestAnimationFrame((t) => this._loop(t));
   }
 }

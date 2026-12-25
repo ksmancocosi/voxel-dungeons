@@ -720,13 +720,30 @@ export function buildVoxelHero(colorIdx = 0, gear = {}) {
   };
 }
 
-export function buildEnemyMesh(typeId) {
+export function buildEnemyMesh(typeId, isElite = false) {
   const cfg = ENEMY_TYPES[typeId] || ENEMY_TYPES.zombie;
   const roleInfo = ENEMY_ROLES[cfg.role] || ENEMY_ROLES.warrior;
   const root = new THREE.Group();
   const body = new THREE.Group();
-  body.scale.setScalar(cfg.scale);
+  const eliteScale = isElite && !cfg.boss ? 1.18 : 1.0;
+  body.scale.setScalar(cfg.scale * eliteScale);
   root.add(body);
+
+  if (isElite && !cfg.boss) {
+    const eliteHalo = new THREE.Mesh(
+      new THREE.RingGeometry(0.68, 0.92, 20),
+      new THREE.MeshBasicMaterial({ color: 0xffc83d, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
+    );
+    eliteHalo.rotation.x = -Math.PI / 2;
+    eliteHalo.position.y = 0.055;
+    const eliteCrest = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.18, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffd24c })
+    );
+    eliteCrest.position.y = 2.02;
+    body.add(eliteCrest);
+    root.add(eliteHalo);
+  }
 
   const skinMat = new THREE.MeshLambertMaterial({ color: cfg.bodyColor });
   const shirtMat = new THREE.MeshLambertMaterial({ color: cfg.shirtColor });
@@ -1343,7 +1360,7 @@ export function buildLootDropMesh(drop) {
   group.add(crate, beam);
 
   if (isMythic) {
-    // Inner blazing white-crimson core pillar + dramatic red point light!
+    // Inner blazing white-crimson core pillar + ground halo ring (no dynamic PointLight to avoid WebGL shader recompile stalls!)
     const coreBeam = new THREE.Mesh(
       new THREE.CylinderGeometry(0.05, 0.16, beamHeight * 1.05, 8, 1, true),
       new THREE.MeshBasicMaterial({
@@ -1355,9 +1372,19 @@ export function buildLootDropMesh(drop) {
       })
     );
     coreBeam.position.y = beamHeight / 2 + 0.1;
-    const redGlow = new THREE.PointLight(0xff2942, 4.2, 9);
-    redGlow.position.y = 1.4;
-    group.add(coreBeam, redGlow);
+    const redHalo = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 1.05, 22),
+      new THREE.MeshBasicMaterial({
+        color: 0xff2942,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    redHalo.rotation.x = -Math.PI / 2;
+    redHalo.position.y = 0.06;
+    group.add(coreBeam, redHalo);
   }
 
   return { root: group, spinTarget: crate };

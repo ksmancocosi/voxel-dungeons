@@ -1,6 +1,7 @@
 import {
   ARTIFACTS,
   CONSUMABLES,
+  DIFFICULTY_LIST,
   ENCHANTMENTS,
   ENEMY_ROLES,
   ENEMY_TYPES,
@@ -9,6 +10,7 @@ import {
   RARITIES,
   SLOT_META,
   WEAPON_CATEGORIES,
+  getDifficultyConfig,
 } from './config.js';
 import {
   buyConsumable,
@@ -20,6 +22,7 @@ import {
   exportSaveCode,
   forgeUpgradeItem,
   getEquippedItem,
+  getShopBoxPrices,
   getTemplate,
   importSaveCode,
   meetsLootFilter,
@@ -47,6 +50,8 @@ export class UIManager {
       titleOverlay: document.getElementById('title-overlay'),
       inputHeroName: document.getElementById('input-hero-name'),
       titleSummary: document.getElementById('title-save-summary'),
+      selectTitleDiff: document.getElementById('select-title-diff'),
+      titleDiffStats: document.getElementById('title-diff-stats'),
       hudLevel: document.getElementById('hud-level'),
       hudName: document.getElementById('hud-name'),
       hudPower: document.getElementById('hud-power'),
@@ -55,6 +60,7 @@ export class UIManager {
       hudXpFill: document.getElementById('hud-xp-fill'),
       hudEmeralds: document.getElementById('hud-emeralds'),
       hudEnch: document.getElementById('hud-ench'),
+      hudDiffPill: document.getElementById('hud-diff-pill'),
       hudRoomPill: document.getElementById('hud-room-pill'),
       hudFloor: document.getElementById('hud-floor'),
       hudObjective: document.getElementById('hud-objective'),
@@ -71,6 +77,8 @@ export class UIManager {
       dlgStory: document.getElementById('dlg-story'),
       dlgSave: document.getElementById('dlg-save'),
       dlgCoop: document.getElementById('dlg-coop'),
+      dlgDiff: document.getElementById('dlg-diff'),
+      diffGrid: document.getElementById('diff-grid'),
       dlgResult: document.getElementById('dlg-result'),
       bagStats: document.getElementById('bag-stats-bar'),
       lootFilterBar: document.getElementById('loot-filter-bar'),
@@ -108,8 +116,26 @@ export class UIManager {
       rollCd: document.getElementById('roll-cd'),
     };
 
+    this._initDifficultySelect();
     this._installDialogLightDismissFallback();
     this._bindButtons();
+  }
+
+  _initDifficultySelect() {
+    if (!this.el.selectTitleDiff) return;
+    this.el.selectTitleDiff.innerHTML = DIFFICULTY_LIST.map(
+      (d) => `<option value="${d.id}">${d.label}（裝力 ${d.lootPowerMult}×）</option>`
+    ).join('');
+  }
+
+  _syncDifficultyPreview(diffId) {
+    const d = getDifficultyConfig(diffId);
+    if (this.el.selectTitleDiff) this.el.selectTitleDiff.value = d.id;
+    if (this.el.titleDiffStats) {
+      const mythTxt = d.mythicBonus > 0 ? ` · 紅裝+${Math.round(d.mythicBonus * 100)}%` : '';
+      const enchTxt = d.preEnchantTier > 0 ? ` · 掉落預醒★${d.preEnchantTier}` : '';
+      this.el.titleDiffStats.innerHTML = `<strong style="color:${d.color}">${d.label}</strong>：怪血 ${d.hpMult}× · 怪攻 ${d.dmgMult}× · 裝力 ${d.lootPowerMult}× · 精英 ${Math.round(d.eliteChance * 100)}%${mythTxt}${enchTxt}`;
+    }
   }
 
   _installDialogLightDismissFallback() {
@@ -144,6 +170,27 @@ export class UIManager {
     document.getElementById('btn-title-save').addEventListener('click', () => {
       sfx.click();
       this.openSave();
+    });
+
+    // Title difficulty selector controls (select + prev/next buttons)
+    const stepDiff = (delta) => {
+      const curId = this.actions.getDifficulty?.() || this.actions.getSave().difficulty || 'normal';
+      const idx = Math.max(0, DIFFICULTY_LIST.findIndex((d) => d.id === curId));
+      const next = DIFFICULTY_LIST[Math.max(0, Math.min(DIFFICULTY_LIST.length - 1, idx + delta))];
+      if (next && next.id !== curId) {
+        sfx.click();
+        this.actions.onChangeDifficulty?.(next.id);
+      }
+    };
+    document.getElementById('btn-diff-prev')?.addEventListener('click', () => stepDiff(-1));
+    document.getElementById('btn-diff-next')?.addEventListener('click', () => stepDiff(1));
+    this.el.selectTitleDiff?.addEventListener('change', () => {
+      sfx.click();
+      this.actions.onChangeDifficulty?.(this.el.selectTitleDiff.value);
+    });
+    this.el.hudDiffPill?.addEventListener('click', () => {
+      sfx.click();
+      this.openDifficultyModal();
     });
 
     document.querySelectorAll('.swatch').forEach((btn) => {
@@ -335,6 +382,7 @@ export class UIManager {
   syncTitleProfile(save, inviteRoom = '') {
     this.el.inputHeroName.value = save.name;
     this.setSelectedColor(save.colorIdx);
+    this._syncDifficultyPreview(this.actions.getDifficulty?.() || save.difficulty || 'normal');
     const stats = computePlayerStats(save);
     let summary = `本機存檔：Lv.${save.level} · 戰力 ${stats.powerScore} · 綠寶石 ${save.emeralds} · 進度第 ${save.highestFloor} 章`;
     if (inviteRoom) {
@@ -342,6 +390,37 @@ export class UIManager {
       summary += ` ｜ 偵測到邀請房號 ${inviteRoom}，按「連線開房 / 加入」直接入隊！`;
     }
     this.el.titleSummary.textContent = summary;
+  }
+
+  openDifficultyModal() {
+    if (!this.el.dlgDiff || !this.el.diffGrid) return;
+    const curId = this.actions.getDifficulty?.() || this.actions.getSave().difficulty || 'normal';
+    this.el.diffGrid.innerHTML = DIFFICULTY_LIST.map((d) => {
+      const active = d.id === curId;
+      const mythStr = d.mythicBonus > 0 ? ` · 紅裝+${Math.round(d.mythicBonus * 100)}%` : '';
+      const preStr = d.preEnchantTier > 0 ? ` · 預醒★${d.preEnchantTier}` : '';
+      return `
+        <button type="button" class="diff-card ${active ? 'active' : ''}" data-pick-diff="${d.id}">
+          <div class="diff-card-head">
+            <span style="color:${d.color}">${d.label}</span>
+            <span>${active ? '✅ 目前' : `裝力 ${d.lootPowerMult}×`}</span>
+          </div>
+          <div class="diff-card-meta">怪血 <strong>${d.hpMult}×</strong> · 怪攻 <strong>${d.dmgMult}×</strong> · 護甲 +${Math.round(d.armorBonus * 100)}%</div>
+          <div class="diff-card-meta">精英 ${Math.round(d.eliteChance * 100)}% · 獎勵 ${d.rewardMult}×${mythStr}${preStr}</div>
+        </button>
+      `;
+    }).join('');
+
+    this.el.diffGrid.querySelectorAll('[data-pick-diff]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sfx.click();
+        const picked = btn.dataset.pickDiff;
+        this.el.dlgDiff.close();
+        this.actions.onChangeDifficulty?.(picked);
+      });
+    });
+
+    if (!this.el.dlgDiff.open) this.el.dlgDiff.showModal();
   }
 
   hideTitle() {
@@ -485,8 +564,8 @@ export class UIManager {
   }
 
   closeAllDialogs() {
-    [this.el.dlgBag, this.el.dlgStory, this.el.dlgSave, this.el.dlgCoop, this.el.dlgResult].forEach((d) => {
-      if (d.open) d.close();
+    [this.el.dlgBag, this.el.dlgStory, this.el.dlgSave, this.el.dlgCoop, this.el.dlgDiff, this.el.dlgResult].forEach((d) => {
+      if (d?.open) d.close();
     });
   }
 
@@ -513,8 +592,9 @@ export class UIManager {
     setTimeout(() => node.remove(), 1650);
   }
 
-  updateHud(save, hp, maxHp, floor, biomeName, objective, cooldowns) {
+  updateHud(save, hp, maxHp, floor, biomeName, objective, cooldowns, diffCfg = null) {
     const stats = computePlayerStats(save);
+    const dCfg = diffCfg || getDifficultyConfig(this.actions.getDifficulty?.() || save.difficulty);
     this.el.hudLevel.textContent = `Lv.${save.level}`;
     this.el.hudName.textContent = save.name;
     this.el.hudPower.textContent = `戰力 ${stats.powerScore}`;
@@ -528,7 +608,12 @@ export class UIManager {
 
     this.el.hudEmeralds.textContent = save.emeralds;
     this.el.hudEnch.textContent = save.enchantPoints;
-    this.el.hudFloor.textContent = `第 ${floor} 層 · ${biomeName}`;
+    if (this.el.hudDiffPill) {
+      this.el.hudDiffPill.textContent = `🔥 ${dCfg.shortLabel}`;
+      this.el.hudDiffPill.style.color = dCfg.color;
+      this.el.hudDiffPill.style.borderColor = dCfg.color;
+    }
+    this.el.hudFloor.textContent = `[${dCfg.shortLabel}] 第 ${floor} 層 · ${biomeName}`;
     this.el.hudObjective.textContent = objective;
     this.el.btnMute.textContent = save.muted ? '🔇' : '🔊';
 
@@ -684,12 +769,16 @@ export class UIManager {
 
   renderBag(save) {
     const stats = computePlayerStats(save);
+    const activeDiffId = this.actions.getDifficulty?.() || save.difficulty || 'normal';
+    const activeDiff = getDifficultyConfig(activeDiffId);
+    const masteryHtml = stats.gearMasteryPct > 0 ? `<span>🔥 難度精通 <strong>+${stats.gearMasteryPct}%</strong></span>` : '';
     this.el.bagStats.innerHTML = `
       <span>⚔️ 近戰 <strong>${stats.meleeDamage}</strong></span>
       <span>🏹 遠程 <strong>${stats.bowDamage}</strong></span>
       <span>❤️ 血量 <strong>${stats.maxHp}</strong></span>
       <span>🛡️ 減傷 <strong>${Math.round(stats.damageReduction * 100)}%</strong></span>
       <span>💥 暴擊 <strong>${Math.round(stats.critChance * 100)}%</strong></span>
+      ${masteryHtml}
       <span>💎 <strong>${save.emeralds}</strong></span>
       <span>✨ <strong>${save.enchantPoints}</strong></span>
     `;
@@ -805,7 +894,8 @@ export class UIManager {
     // Tab: Consumables & Emerald Supply Shop
     if (this.activeTab === 'items') {
       const floor = this.actions.getFloor();
-      const boxPrice = Math.round(38 + floor * 10);
+      const targetFloor = Math.max(floor, save.highestFloor);
+      const prices = getShopBoxPrices(targetFloor, activeDiffId);
       const cards = Object.values(CONSUMABLES).map((c) => {
         const qty = save.consumables?.[c.id] || 0;
         const isSelected = save.equipped.activeConsumable === c.id;
@@ -828,17 +918,15 @@ export class UIManager {
         `;
       });
 
-      const weaponBoxPrice = Math.round(30 + floor * 8);
-      const mythicBoxPrice = Math.round(110 + floor * 22);
       cards.push(`
         <article class="item-card">
           <div class="item-head">
             <span class="item-name rarity-rare">⚔️ 武器專屬鍛造箱</span>
-            <span class="item-power">9 大類隨機武器</span>
+            <span class="item-power" style="color:${activeDiff.color}">${activeDiff.label} · F${targetFloor}</span>
           </div>
-          <p class="item-meta">必定鍛造一把隨機武器（劍、雙持劍、拳套、斧、鞭、長矛、飛鏢、雙手劍/斧），10% 歐皇出紅裝！</p>
+          <p class="item-meta">必定鍛造當前難度【${activeDiff.label}】隨機 9 大類武器，難度越高力量與紅裝率越猛！</p>
           <div class="item-actions">
-            <button class="primary-btn sm" type="button" id="btn-buy-weapon-box">🔨 鍛造武器 (${weaponBoxPrice}💎)</button>
+            <button class="primary-btn sm" type="button" id="btn-buy-weapon-box">🔨 鍛造武器 (${prices.weapon}💎)</button>
           </div>
         </article>
       `);
@@ -847,11 +935,11 @@ export class UIManager {
         <article class="item-card">
           <div class="item-head">
             <span class="item-name rarity-unique">🎁 巴爾克神秘全裝箱</span>
-            <span class="item-power">必出稀有 / 獨特</span>
+            <span class="item-power" style="color:${activeDiff.color}">${activeDiff.label} · F${targetFloor}</span>
           </div>
-          <p class="item-meta">由老鐵匠隨機打造一件當前層數對應的 6 格神裝（含頭盔、盾牌、飾品、武器）。</p>
+          <p class="item-meta">打造一件【${activeDiff.label}】等級的 6 格神裝（裝力倍率 ${activeDiff.lootPowerMult}×）。</p>
           <div class="item-actions">
-            <button class="secondary-btn sm" type="button" id="btn-buy-box">🎲 抽取 (${boxPrice}💎)</button>
+            <button class="secondary-btn sm" type="button" id="btn-buy-box">🎲 抽取 (${prices.mystery}💎)</button>
           </div>
         </article>
       `);
@@ -860,11 +948,11 @@ export class UIManager {
         <article class="item-card mythic-card">
           <div class="item-head">
             <span class="item-name rarity-mythic">🔴 神話紅裝祭壇箱</span>
-            <span class="item-power">38% 紅裝 · 保底金裝</span>
+            <span class="item-power" style="color:${activeDiff.color}">${activeDiff.label} · 保底金裝</span>
           </div>
-          <p class="item-meta">以紅石祭壇淬鍊終極裝備！高機率直接出「神話紅裝」（力量 1.92x＋預開附魔），保底獨特金裝！</p>
+          <p class="item-meta">紅石祭壇淬鍊【${activeDiff.label}】終極裝備！高機率出神話紅裝＋預醒高星附魔！</p>
           <div class="item-actions">
-            <button class="danger-btn sm" type="button" id="btn-buy-mythic-box">🔥 祭壇鍛造 (${mythicBoxPrice}💎)</button>
+            <button class="danger-btn sm" type="button" id="btn-buy-mythic-box">🔥 祭壇鍛造 (${prices.mythic}💎)</button>
           </div>
         </article>
       `);
@@ -895,38 +983,38 @@ export class UIManager {
       });
 
       document.getElementById('btn-buy-weapon-box')?.addEventListener('click', () => {
-        const res = buyWeaponBox(save, floor);
+        const res = buyWeaponBox(save, floor, activeDiffId);
         if (res.ok) {
           sfx.loot(res.item.rarity);
           this.renderBag(save);
           const rInfo = RARITIES[res.item.rarity];
           const wCat = WEAPON_CATEGORIES[getTemplate('weapon', res.item.templateId)?.category]?.label || '武器';
-          this.toast(`鍛造出 [${rInfo.label}·${wCat}] ${res.item.name}（力量 ${res.item.power}）！`, res.item.rarity === 'mythic' ? 'warn' : 'good');
+          this.toast(`鍛造出 [${activeDiff.shortLabel}·${rInfo.label}·${wCat}] ${res.item.name}（力量 ${res.item.power}）！`, res.item.rarity === 'mythic' ? 'warn' : 'good');
         } else {
           this.toast(res.reason, 'warn');
         }
       });
 
       document.getElementById('btn-buy-box')?.addEventListener('click', () => {
-        const res = buyMysteryBox(save, floor);
+        const res = buyMysteryBox(save, floor, activeDiffId);
         if (res.ok) {
           sfx.loot(res.item.rarity);
           this.renderBag(save);
           const rInfo = RARITIES[res.item.rarity];
-          this.toast(`鍛造出 [${rInfo.label}] ${res.item.name}（力量 ${res.item.power}）！`, 'good');
+          this.toast(`鍛造出 [${activeDiff.shortLabel}·${rInfo.label}] ${res.item.name}（力量 ${res.item.power}）！`, 'good');
         } else {
           this.toast(res.reason, 'warn');
         }
       });
 
       document.getElementById('btn-buy-mythic-box')?.addEventListener('click', () => {
-        const res = buyMythicBox(save, floor);
+        const res = buyMythicBox(save, floor, activeDiffId);
         if (res.ok) {
           sfx.loot(res.item.rarity);
           this.renderBag(save);
           const rInfo = RARITIES[res.item.rarity];
           const prefix = res.item.rarity === 'mythic' ? '🔴 神話降臨！' : '✨ ';
-          this.toast(`${prefix}[${rInfo.label}] ${res.item.name}（力量 ${res.item.power}）！`, res.item.rarity === 'mythic' ? 'warn' : 'good');
+          this.toast(`${prefix}[${activeDiff.shortLabel}·${rInfo.label}] ${res.item.name}（力量 ${res.item.power}）！`, res.item.rarity === 'mythic' ? 'warn' : 'good');
         } else {
           this.toast(res.reason, 'warn');
         }
@@ -994,12 +1082,22 @@ export class UIManager {
       .map((item) => {
         const isEq = save.equipped[item.slot] === item.id;
         const rarity = RARITIES[item.rarity] || RARITIES.common;
-        const forgeCost = Math.round(18 + item.power * 1.35);
+        const itemDiff = getDifficultyConfig(item.diffId || 'normal');
+        const forgeGain = Math.max(5, Math.round(item.power * 0.08));
+        const forgeCost = Math.round(18 + item.power * 1.15);
         const wTmpl = item.slot === 'weapon' ? getTemplate('weapon', item.templateId) : null;
         const catDef = wTmpl ? WEAPON_CATEGORIES[wTmpl.category] : null;
+        const diffTag =
+          itemDiff.tierIndex >= 2
+            ? `<span class="item-diff-badge" style="color:${itemDiff.color}">${itemDiff.shortLabel}·F${item.floorDropped || 1}</span>`
+            : item.floorDropped > 1
+              ? `<span class="item-diff-badge" style="color:#9ec5e6">F${item.floorDropped}</span>`
+              : '';
         const catMeta = wTmpl && catDef
-          ? `<div class="item-meta">${catDef.icon} 類型：<strong>${catDef.label}</strong> · 攻速 ${wTmpl.attackSpeed.toFixed(2)} · 距離 ${wTmpl.range.toFixed(1)}</div>`
-          : '';
+          ? `<div class="item-meta">${diffTag}${catDef.icon} 類型：<strong>${catDef.label}</strong> · 攻速 ${wTmpl.attackSpeed.toFixed(2)} · 距離 ${wTmpl.range.toFixed(1)}</div>`
+          : diffTag
+            ? `<div class="item-meta">${diffTag} 難度淬鍊裝備（精通 +${Math.round((itemDiff.gearMastery || 0) * 100)}%）</div>`
+            : '';
 
         const enchRows = (item.enchants || [])
           .map((e, idx) => {
@@ -1035,7 +1133,7 @@ export class UIManager {
                   : `<button class="primary-btn sm" type="button" data-equip-id="${item.id}">穿戴</button>`
               }
               <button class="secondary-btn sm" type="button" data-forge-id="${item.id}">
-                🔨 強化 (${forgeCost}💎)
+                🔨 強化+${forgeGain} (${forgeCost}💎)
               </button>
               ${
                 isEq
@@ -1082,7 +1180,7 @@ export class UIManager {
           sfx.loot('common');
           this.actions.onEquipmentChanged();
           this.renderBag(save);
-          this.toast('鐵匠強化完成，力量 +5！', 'good');
+          this.toast(`鐵匠強化完成，力量 +${res.gain}！`, 'good');
         } else {
           this.toast(res.reason, 'warn');
         }
@@ -1106,18 +1204,19 @@ export class UIManager {
   }
 
   showResultModal({ victory, floor, kills, emeralds, isClient, onContinue }) {
-    this.el.resultTitle.textContent = victory ? `🏆 第 ${floor} 層攻略成功！` : '💀 勇者倒下了';
+    const dCfg = getDifficultyConfig(this.actions.getDifficulty?.() || this.actions.getSave().difficulty);
+    this.el.resultTitle.textContent = victory ? `🏆 [${dCfg.shortLabel}] 第 ${floor} 層攻略成功！` : `💀 [${dCfg.shortLabel}] 勇者倒下了`;
     this.el.resultDesc.textContent = victory
       ? isClient
-        ? '你與房主成功擊倒守護魔像！等待房主開啟下一章地牢。'
-        : '封印已被淨化，下一章地牢的大門開啟了——怪物更強、掉落神裝與道具更豐富！'
-      : '別擔心！你在這趟冒險中拿到的綠寶石、道具與裝備都已自動存檔，整理裝備再戰吧。';
+        ? '你與房主成功擊倒守護首領！等待房主開啟下一章地牢。'
+        : '封印已被淨化，下一層地牢的大門開啟了——怪物大幅增強、掉落神裝與力量也全面升級！'
+      : '別擔心！你在這趟冒險中拿到的綠寶石、道具與裝備都已自動存檔，強化裝備或微調難度再戰吧。';
 
     this.el.resultStats.innerHTML = `
+      <div class="stat-tile">挑戰難度<strong style="color:${dCfg.color}">${dCfg.label}</strong></div>
       <div class="stat-tile">目前層數<strong>第 ${floor} 層</strong></div>
       <div class="stat-tile">本層擊殺<strong>${kills} 隻</strong></div>
       <div class="stat-tile">本層收穫<strong>${emeralds} 💎</strong></div>
-      <div class="stat-tile">自動存檔<strong>✅ 已保存</strong></div>
     `;
 
     this.el.btnResultPrimary.textContent = victory
