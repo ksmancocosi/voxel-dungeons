@@ -862,9 +862,9 @@ class VoxelDungeonsGame {
       offhandTemplateId: profile?.offhandTemplateId || 'oak_buckler',
       artifacts: Array.isArray(profile?.artifacts) ? profile.artifacts.slice(0, 3) : ['totem', 'shockwave', 'frost_nova'],
       stats: {
-        meleeDamage: Math.max(10, Math.min(1e14, Number(st.meleeDamage) || 28)),
-        bowDamage: Math.max(8, Math.min(1e14, Number(st.bowDamage) || 22)),
-        maxHp: Math.max(80, Math.min(1e14, Number(st.maxHp) || 220)),
+        meleeDamage: Math.max(10, Math.min(1e16, Number(st.meleeDamage) || 28)),
+        bowDamage: Math.max(8, Math.min(1e16, Number(st.bowDamage) || 22)),
+        maxHp: Math.max(80, Math.min(1e16, Number(st.maxHp) || 220)),
         damageReduction: Math.max(0, Math.min(0.62, Number(st.damageReduction) || 0.1)),
         moveSpeed: Math.max(4, Math.min(12.0, Number(st.moveSpeed) || 6.35)),
         cdr: Math.max(0, Math.min(0.62, Number(st.cdr) || 0)),

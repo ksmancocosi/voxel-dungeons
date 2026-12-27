@@ -249,7 +249,7 @@ export function migrateSave(raw) {
     colorIdx: Number.isFinite(raw.colorIdx) ? Math.abs(Math.floor(raw.colorIdx)) % 4 : 0,
     level: Math.max(1, Math.min(999, Math.floor(Number(raw.level) || 1))),
     xp: Math.max(0, Math.floor(Number(raw.xp) || 0)),
-    emeralds: Math.max(0, Math.min(1e14, Math.floor(Number(raw.emeralds) || 0))),
+    emeralds: Math.max(0, Math.min(1e16, Math.floor(Number(raw.emeralds) || 0))),
     enchantPoints: Math.max(0, Math.min(999, Math.floor(Number(raw.enchantPoints) || 0))),
     highestFloor: Math.max(1, Math.min(99, Math.floor(Number(raw.highestFloor) || 1))),
     totalKills: Math.max(0, Math.floor(Number(raw.totalKills) || 0)),
@@ -281,7 +281,7 @@ export function migrateSave(raw) {
                   tier: Math.max(0, Math.min(3, Math.floor(Number(e.tier) || 0))),
                 }))
             : [];
-          let power = Math.max(1, Math.min(1e14, Math.floor(Number(it.power) || 10)));
+          let power = Math.max(1, Math.min(1e16, Math.floor(Number(it.power) || 10)));
           // Gently normalize previously glitched runaway items (e.g. old F30+ shop box or infinite forging) without touching legitimate gear
           const diffCfg = getDifficultyConfig(diffId);
           const { gearScale } = getFloorScale(Math.min(99, floorDropped));
@@ -450,7 +450,7 @@ export function computePlayerStats(save, clampForCoop = false) {
   const oTmpl = getTemplate('offhand', offhand?.templateId);
   const rTmpl = getTemplate('ring', ring?.templateId);
 
-  const clampP = (p, fb) => (clampForCoop ? Math.min(1e14, p || fb) : p || fb);
+  const clampP = (p, fb) => (clampForCoop ? Math.min(1e16, p || fb) : p || fb);
   const wP = clampP(weapon?.power, 12);
   const bP = clampP(bow?.power, 11);
   const hP = clampP(helmet?.power, 11);
