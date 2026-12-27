@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARTIFACTS, CONSUMABLES, DIFFICULTIES, ENEMY_TYPES, EQUIP_SLOTS, RARITIES, formatNum, getDifficultyConfig } from './config.js';
+import { ARTIFACTS, CONSUMABLES, DIFFICULTIES, ENEMY_TYPES, EQUIP_SLOTS, RARITIES, formatNum, getDifficultyConfig, getFloorScale } from './config.js';
 import { sfx } from './audio.js';
 import {
   buildPublicProfile,
@@ -724,12 +724,13 @@ class VoxelDungeonsGame {
     const isElite =
       forceElite !== null ? Boolean(forceElite) : !isBoss && !aggroNow && Math.random() < (diff.eliteChance || 0.1);
 
-    // Matched floor progression + 14-tier difficulty multipliers + elite affixes (armor capped so mobs stay punchy, never spongy)
-    const floorHpMult = Math.pow(isBoss ? 1.4 : 1.38, Math.max(0, this.floor - 1));
-    const floorDmgMult = Math.pow(isBoss ? 1.36 : 1.35, Math.max(0, this.floor - 1));
+    // Unified floor progression (F1-F99) + 14-tier difficulty multipliers + elite affixes (armor capped so mobs stay punchy, never spongy)
+    const fScale = getFloorScale(this.floor);
+    const floorHpMult = isBoss ? fScale.bossHpScale : fScale.hpScale;
+    const floorDmgMult = isBoss ? fScale.bossDmgScale : fScale.dmgScale;
     const squadScale = 1 + (this.players.size - 1) * (isBoss ? 0.55 : 0.4);
     const eliteHpMult = isElite ? 2.15 : 1.0;
-    const eliteDmgMult = isElite ? 1.42 : 1.0;
+    const eliteDmgMult = isElite ? 1.32 : 1.0;
 
     const maxHp = Math.max(20, Math.round(cfg.maxHp * floorHpMult * diff.hpMult * squadScale * eliteHpMult));
     const damage = Math.max(6, Math.round(cfg.damage * floorDmgMult * diff.dmgMult * eliteDmgMult));

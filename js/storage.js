@@ -8,6 +8,7 @@ import {
   ITEM_TEMPLATES,
   RARITIES,
   getDifficultyConfig,
+  getFloorScale,
 } from './config.js';
 
 const STORAGE_KEY = 'voxel_dungeons_save_v1';
@@ -90,12 +91,9 @@ export function generateItem(slot, floor = 1, forcedRarity = null, diffId = 'nor
   const pool = preferred.length > 0 && Math.random() < 0.8 ? preferred : eligible;
   const tmpl = pool[Math.floor(Math.random() * pool.length)] || list[0];
 
-  // Smooth floor progression: F1-F5 scales ~1.32x/floor (matching monster curve), F6+ scales linearly to prevent runaway exponential power explosion
-  const baseFloorPower =
-    safeFloor <= 5
-      ? 12 * Math.pow(1.32, safeFloor - 1)
-      : 12 * Math.pow(1.32, 4) + (safeFloor - 5) * 8;
-  const floorPower = baseFloorPower * (0.94 + Math.random() * 0.14);
+  // Unified floor progression shared with enemy scaling so F1-F99 always stay tightly balanced!
+  const { gearScale } = getFloorScale(safeFloor);
+  const floorPower = 12 * gearScale * (0.94 + Math.random() * 0.14);
   const power = Math.max(10, Math.round(floorPower * (diff.lootPowerMult || 1) * RARITIES[rarity].powerMult));
   const enchCount = rarity === 'mythic' ? 4 : rarity === 'unique' ? 3 : rarity === 'rare' ? 2 : 1;
   const enchants = rollEnchantmentsForSlot(slot, enchCount);
@@ -286,11 +284,10 @@ export function migrateSave(raw) {
           let power = Math.max(1, Math.min(1e14, Math.floor(Number(it.power) || 10)));
           // Gently normalize previously glitched runaway items (e.g. old F30+ shop box or infinite forging) without touching legitimate gear
           const diffCfg = getDifficultyConfig(diffId);
-          const cappedFloor = Math.min(15, floorDropped);
-          const maxBaseFloor = cappedFloor <= 5 ? 12 * Math.pow(1.32, cappedFloor - 1) : 12 * Math.pow(1.32, 4) + (cappedFloor - 5) * 8;
+          const { gearScale } = getFloorScale(Math.min(99, floorDropped));
           const maxLegitPower = Math.max(
             5000,
-            Math.round(maxBaseFloor * 1.15 * (diffCfg.lootPowerMult || 1) * (RARITIES[rarity]?.powerMult || 1) * 2.2)
+            Math.round(12 * gearScale * 1.15 * (diffCfg.lootPowerMult || 1) * (RARITIES[rarity]?.powerMult || 1) * 2.2)
           );
           if (diffId !== 'normal' && power > maxLegitPower) {
             power = maxLegitPower;

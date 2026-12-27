@@ -125,7 +125,7 @@ export const DIFFICULTY_LIST = [
     tierIndex: 3,
     color: '#ff6238',
     hpMult: 20,
-    dmgMult: 16,
+    dmgMult: 6.2,
     speedMult: 1.14,
     armorBonus: 0.08,
     eliteChance: 0.36,
@@ -147,7 +147,7 @@ export const DIFFICULTY_LIST = [
       tierIndex: 3 + k,
       color: HELL_COLORS[idx],
       hpMult: Math.round(20 * Math.pow(10, k)),
-      dmgMult: Math.round(16 * Math.pow(10, k)),
+      dmgMult: Math.round(6.2 * Math.pow(10, k)),
       speedMult: Number((1.14 + k * 0.025).toFixed(2)),
       armorBonus: Math.min(0.16, Number((0.08 + k * 0.008).toFixed(3))),
       eliteChance: Math.min(0.85, Number((0.36 + k * 0.05).toFixed(2))),
@@ -166,6 +166,18 @@ export const DIFFICULTIES = Object.fromEntries(DIFFICULTY_LIST.map((d) => [d.id,
 
 export function getDifficultyConfig(diffId = 'normal') {
   return DIFFICULTIES[diffId] || DIFFICULTIES.normal;
+}
+
+// Unified floor scaling for F1-F99 so deep endless floors (F11, F20, F50+) grow tougher smoothly without ever diverging from gear power!
+export function getFloorScale(floor = 1) {
+  const f = Math.max(1, Math.floor(Number(floor) || 1));
+  const f5Base = Math.pow(1.28, 4); // ~2.684 at F5
+  const gearScale = f <= 5 ? Math.pow(1.28, f - 1) : f5Base * (1 + (f - 5) * 0.16);
+  const hpScale = gearScale * (1 + Math.min(0.55, (f - 1) * 0.03));
+  const bossHpScale = gearScale * (1 + Math.min(0.7, (f - 1) * 0.038));
+  const dmgScale = gearScale * (1 + Math.min(0.22, (f - 1) * 0.012));
+  const bossDmgScale = gearScale * (1 + Math.min(0.26, (f - 1) * 0.015));
+  return { gearScale, hpScale, bossHpScale, dmgScale, bossDmgScale };
 }
 
 export const ENCHANTMENTS = {
