@@ -724,9 +724,9 @@ class VoxelDungeonsGame {
     const isElite =
       forceElite !== null ? Boolean(forceElite) : !isBoss && !aggroNow && Math.random() < (diff.eliteChance || 0.1);
 
-    // Steep exponential floor scaling + 14-tier difficulty multipliers + elite affixes!
-    const floorHpMult = Math.pow(isBoss ? 1.56 : 1.52, Math.max(0, this.floor - 1));
-    const floorDmgMult = Math.pow(isBoss ? 1.32 : 1.3, Math.max(0, this.floor - 1));
+    // Matched floor progression + 14-tier difficulty multipliers + elite affixes (armor capped so mobs stay punchy, never spongy)
+    const floorHpMult = Math.pow(isBoss ? 1.4 : 1.38, Math.max(0, this.floor - 1));
+    const floorDmgMult = Math.pow(isBoss ? 1.36 : 1.35, Math.max(0, this.floor - 1));
     const squadScale = 1 + (this.players.size - 1) * (isBoss ? 0.55 : 0.4);
     const eliteHpMult = isElite ? 2.15 : 1.0;
     const eliteDmgMult = isElite ? 1.42 : 1.0;
@@ -734,8 +734,8 @@ class VoxelDungeonsGame {
     const maxHp = Math.max(20, Math.round(cfg.maxHp * floorHpMult * diff.hpMult * squadScale * eliteHpMult));
     const damage = Math.max(6, Math.round(cfg.damage * floorDmgMult * diff.dmgMult * eliteDmgMult));
     const armorReduction = Math.min(
-      0.66,
-      (cfg.armorReduction || 0) + (diff.armorBonus || 0) + Math.min(0.18, (this.floor - 1) * 0.025) + (isElite ? 0.1 : 0)
+      0.45,
+      (cfg.armorReduction || 0) + (diff.armorBonus || 0) + Math.min(0.08, (this.floor - 1) * 0.015) + (isElite ? 0.06 : 0)
     );
     const speed = cfg.speed * (diff.speedMult || 1.0) * (isElite ? 1.08 : 1.0);
 
@@ -861,10 +861,10 @@ class VoxelDungeonsGame {
       offhandTemplateId: profile?.offhandTemplateId || 'oak_buckler',
       artifacts: Array.isArray(profile?.artifacts) ? profile.artifacts.slice(0, 3) : ['totem', 'shockwave', 'frost_nova'],
       stats: {
-        meleeDamage: Math.max(10, Math.min(1e12, Number(st.meleeDamage) || 28)),
-        bowDamage: Math.max(8, Math.min(1e12, Number(st.bowDamage) || 22)),
-        maxHp: Math.max(80, Math.min(1e12, Number(st.maxHp) || 220)),
-        damageReduction: Math.max(0, Math.min(0.8, Number(st.damageReduction) || 0.1)),
+        meleeDamage: Math.max(10, Math.min(1e14, Number(st.meleeDamage) || 28)),
+        bowDamage: Math.max(8, Math.min(1e14, Number(st.bowDamage) || 22)),
+        maxHp: Math.max(80, Math.min(1e14, Number(st.maxHp) || 220)),
+        damageReduction: Math.max(0, Math.min(0.62, Number(st.damageReduction) || 0.1)),
         moveSpeed: Math.max(4, Math.min(12.0, Number(st.moveSpeed) || 6.35)),
         cdr: Math.max(0, Math.min(0.62, Number(st.cdr) || 0)),
         emeraldBonus: Math.max(0, Math.min(2.0, Number(st.emeraldBonus) || 0)),
@@ -2556,7 +2556,7 @@ class VoxelDungeonsGame {
             moveWithSlide(this.dungeon, en, (-dx / dist) * effSpeed * 0.72 * dt, (-dz / dist) * effSpeed * 0.72 * dt, en.radius);
             moving = true;
           }
-          if (en.skillCd <= 0 && this.enemies.size < 74) {
+          if (en.skillCd <= 0 && this.enemies.size < 150) {
             en.skillCd = cfg.summonCooldown || 7.8;
             this._broadcastAndShowDmg(en.x, en.z, '💀 亡靈召喚!', 'hurt');
             this._spawnRingVfx(en.x, en.z, 0xc46bff, 3.2);
@@ -2728,7 +2728,7 @@ class VoxelDungeonsGame {
             });
           } else {
             // Biome-themed Enraged Summons
-            if (en.enraged && en.summonCd <= 0 && this.enemies.size < 75) {
+            if (en.enraged && en.summonCd <= 0 && this.enemies.size < 150) {
               en.summonCd = 13.5;
               this._broadcastAndShowDmg(en.x, en.z, '召喚精銳援軍!', 'hurt');
               const poolMap = {
@@ -2904,10 +2904,15 @@ class VoxelDungeonsGame {
         }
       }
 
-      en.visual.root.position.set(en.x, 0, en.z);
-      en.visual.root.rotation.y = en.rotY;
-      en.visual.setFlash(en.flashTimer > 0, en.fuseTimer > 0 ? en.fuseTimer / (cfg.fuseTime || 1) : 0, en.freezeTimer > 0, Boolean(en.enraged));
-      en.visual.animate(this.elapsed, moving && en.freezeTimer <= 0);
+      const localMe = this.getLocalPlayer();
+      const nearCam = !localMe || Math.hypot(localMe.x - en.x, localMe.z - en.z) < 32;
+      en.visual.root.visible = nearCam;
+      if (nearCam) {
+        en.visual.root.position.set(en.x, 0, en.z);
+        en.visual.root.rotation.y = en.rotY;
+        en.visual.setFlash(en.flashTimer > 0, en.fuseTimer > 0 ? en.fuseTimer / (cfg.fuseTime || 1) : 0, en.freezeTimer > 0, Boolean(en.enraged));
+        en.visual.animate(this.elapsed, moving && en.freezeTimer <= 0);
+      }
     }
 
     this.ui.updateBossBar(activeBoss && activeBoss.aggro ? activeBoss : null);
@@ -2938,16 +2943,21 @@ class VoxelDungeonsGame {
 
   _updateClientVisualEnemies(dt) {
     let activeBoss = null;
+    const localMe = this.getLocalPlayer();
     for (const en of this.enemies.values()) {
       const dx = en.tx - en.x;
       const dz = en.tz - en.z;
       en.x += dx * Math.min(1, dt * 14);
       en.z += dz * Math.min(1, dt * 14);
       en.flashTimer = Math.max(0, en.flashTimer - dt);
-      en.visual.root.position.set(en.x, 0, en.z);
-      en.visual.root.rotation.y = en.rotY;
-      en.visual.setFlash(en.flashTimer > 0, en.fuseTimer > 0 ? en.fuseTimer : 0, en.freezeTimer > 0, Boolean(en.enraged));
-      en.visual.animate(this.elapsed, Math.hypot(dx, dz) > 0.04 && en.freezeTimer <= 0);
+      const nearCam = !localMe || Math.hypot(localMe.x - en.x, localMe.z - en.z) < 32;
+      en.visual.root.visible = nearCam;
+      if (nearCam) {
+        en.visual.root.position.set(en.x, 0, en.z);
+        en.visual.root.rotation.y = en.rotY;
+        en.visual.setFlash(en.flashTimer > 0, en.fuseTimer > 0 ? en.fuseTimer : 0, en.freezeTimer > 0, Boolean(en.enraged));
+        en.visual.animate(this.elapsed, Math.hypot(dx, dz) > 0.04 && en.freezeTimer <= 0);
+      }
       if (en.isBoss && en.hp > 0) activeBoss = en;
     }
     this.ui.updateBossBar(activeBoss);

@@ -175,22 +175,26 @@ export function generateDungeonData(seed, floor = 1) {
     });
   });
 
-  // Wide 4-tile corridors; supports horizontal-first, vertical-first, or random bend
+  // Wide 4-tile corridors; supports horizontal-first, vertical-first, or random bend + records corridor patrol midpoints
+  const corridorPatrolSpots = [];
   const connect = (a, b, bend = 'auto', tile = 1) => {
     let x = Math.floor(a.cx);
     let y = Math.floor(a.cy);
     const tx = Math.floor(b.cx);
     const ty = Math.floor(b.cy);
     const horizFirst = bend === 'x' ? true : bend === 'y' ? false : rand() < 0.5;
+    const pathPts = [];
     const stepX = () => {
       while (x !== tx) {
         carveRect(x - 1, y - 1, 4, 4, tile);
+        pathPts.push({ gx: x, gy: y });
         x += Math.sign(tx - x);
       }
     };
     const stepY = () => {
       while (y !== ty) {
         carveRect(x - 1, y - 1, 4, 4, tile);
+        pathPts.push({ gx: x, gy: y });
         y += Math.sign(ty - y);
       }
     };
@@ -200,6 +204,10 @@ export function generateDungeonData(seed, floor = 1) {
     } else {
       stepY();
       stepX();
+    }
+    if (a.id !== 0 && b.id !== 0 && pathPts.length >= 6) {
+      const mid = pathPts[Math.floor(pathPts.length * 0.5)];
+      corridorPatrolSpots.push(mid);
     }
   };
 
@@ -395,13 +403,13 @@ export function generateDungeonData(seed, floor = 1) {
     { id: `vault_right_${floor}`, x: (vaultRoom.cx + 2.6) * TILE_SIZE, z: (vaultRoom.y + 2.5) * TILE_SIZE, tier: 'vault' },
   ];
 
-  // Rich enemy waves across all rooms (~58+ enemies + Secret Vault guards + Boss)
+  // Dense action-packed enemy waves across all rooms + corridor patrol squads (~110–145 enemies per floor!)
   const rawEnemies = [];
-  const scaleAdd = Math.min(6, Math.floor((floor - 1) * 1.1));
+  const scaleAdd = Math.min(5, Math.floor((floor - 1) * 1.0));
   const pickRoomSpot = (room) => {
     let ex = room.cx * TILE_SIZE;
     let ez = room.cy * TILE_SIZE;
-    for (let tries = 0; tries < 16; tries++) {
+    for (let tries = 0; tries < 20; tries++) {
       const gx = Math.floor(room.x + 1 + rand() * (room.w - 2));
       const gy = Math.floor(room.y + 1 + rand() * (room.h - 2));
       const cell = rawGrid[gy]?.[gx];
@@ -429,27 +437,27 @@ export function generateDungeonData(seed, floor = 1) {
     }
   };
 
-  // Tactical RPG class squads so every room plays like a mini party battle!
+  // Tactical RPG class squads so every room plays like an intense horde & party battle!
   const squadArchetypes = [
     {
-      // Phalanx & Support: Tank + Crossbowmen + Priest healer
-      core: ['shield_guard', 'priest', 'crossbow_pillager'],
-      fill: ['zombie', 'skeleton', 'crossbow_pillager', 'shield_guard'],
+      // Phalanx & Support: Dual Tanks + Crossbowmen + Priest healer
+      core: ['shield_guard', 'priest', 'crossbow_pillager', 'berserker'],
+      fill: ['zombie', 'skeleton', 'crossbow_pillager', 'shield_guard', 'berserker'],
     },
     {
-      // Arcane Coven: Fire Mage + Frost Mage + Shield Guard
-      core: ['pyromancer', 'frost_mage', 'shield_guard'],
-      fill: ['skeleton', 'pyromancer', 'frost_mage', 'zombie'],
+      // Arcane Coven: Fire Mage + Frost Mage + Shield Guard + Assassin
+      core: ['pyromancer', 'frost_mage', 'shield_guard', 'assassin'],
+      fill: ['skeleton', 'pyromancer', 'frost_mage', 'zombie', 'crossbow_pillager'],
     },
     {
-      // Undead Legion: Necromancer + Boomer + Skeleton Archers
-      core: ['necromancer', 'boomer', 'skeleton'],
-      fill: ['zombie', 'skeleton', 'boomer', 'necromancer'],
+      // Undead Legion: Necromancer + Boomer + Skeleton Archers + Zombie frontline
+      core: ['necromancer', 'boomer', 'skeleton', 'zombie'],
+      fill: ['zombie', 'skeleton', 'boomer', 'necromancer', 'assassin'],
     },
     {
-      // Blood & Shadow Raiding Party: Berserker + Assassin + Priest
-      core: ['berserker', 'assassin', 'priest'],
-      fill: ['berserker', 'assassin', 'crossbow_pillager', 'zombie'],
+      // Blood & Shadow Raiding Party: Berserker + Assassin + Priest + Crossbow
+      core: ['berserker', 'assassin', 'priest', 'crossbow_pillager'],
+      fill: ['berserker', 'assassin', 'crossbow_pillager', 'zombie', 'pyromancer'],
     },
   ];
 
@@ -465,20 +473,44 @@ export function generateDungeonData(seed, floor = 1) {
         z: rm.cy * TILE_SIZE,
         roomId: rm.id,
       });
-      addSpecificMobs(rm, ['shield_guard', 'priest', 'pyromancer']);
-      addRoomMobs(rm, 4 + Math.min(4, floor), ['crossbow_pillager', 'berserker', 'frost_mage', 'boomer', 'assassin']);
+      addSpecificMobs(rm, ['shield_guard', 'priest', 'pyromancer', 'frost_mage']);
+      addRoomMobs(rm, 6 + Math.min(4, floor), ['crossbow_pillager', 'berserker', 'frost_mage', 'boomer', 'assassin', 'zombie']);
     } else if (rm.id === 9) {
-      // Secret Golden Vault: Elite Treasure Guard Squad!
-      addSpecificMobs(rm, ['shield_guard', 'assassin', 'pyromancer', 'priest', 'berserker']);
+      // Secret Golden Vault: Heavy Elite Treasure Guard Ambush!
+      addSpecificMobs(rm, ['shield_guard', 'shield_guard', 'assassin', 'assassin', 'pyromancer', 'pyromancer', 'priest', 'berserker', 'frost_mage']);
     } else if (rm.type === 'hub') {
       // Grand Crossroads: Full mixed RPG warband
-      addSpecificMobs(rm, ['shield_guard', 'berserker', 'pyromancer', 'priest', 'necromancer']);
-      addRoomMobs(rm, 4 + scaleAdd, ['zombie', 'skeleton', 'crossbow_pillager', 'assassin', 'frost_mage', 'boomer']);
+      addSpecificMobs(rm, ['shield_guard', 'berserker', 'pyromancer', 'priest', 'necromancer', 'frost_mage']);
+      addRoomMobs(rm, 8 + scaleAdd, ['zombie', 'skeleton', 'crossbow_pillager', 'assassin', 'frost_mage', 'boomer', 'berserker']);
     } else {
       const sq = squadArchetypes[(idx + Math.floor(rand() * squadArchetypes.length)) % squadArchetypes.length];
       addSpecificMobs(rm, sq.core);
-      addRoomMobs(rm, 3 + Math.floor(scaleAdd * 0.8), sq.fill);
+      addRoomMobs(rm, 5 + scaleAdd, sq.fill);
     }
+  });
+
+  // Corridor Patrol Squads: keep action flowing between rooms without ever spawn-camping Room 0
+  const patrolPool = ['zombie', 'skeleton', 'crossbow_pillager', 'berserker', 'assassin', 'pyromancer', 'frost_mage', 'boomer'];
+  const spawnRoom = rawRooms[0];
+  const usedPatrols = [];
+  corridorPatrolSpots.slice(0, 7).forEach((spot) => {
+    if (Math.hypot(spot.gx - spawnRoom.cx, spot.gy - spawnRoom.cy) < 11) return;
+    if (usedPatrols.some((u) => Math.hypot(u.gx - spot.gx, u.gy - spot.gy) < 6)) return;
+    usedPatrols.push(spot);
+    const packOffsets = [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+    ];
+    packOffsets.forEach(([ox, oy]) => {
+      const gx = spot.gx + ox;
+      const gy = spot.gy + oy;
+      const cell = rawGrid[gy]?.[gx];
+      if (cell === 1 || cell === 6) {
+        const type = patrolPool[Math.floor(rand() * patrolPool.length)];
+        rawEnemies.push({ type, x: (gx + 0.5) * TILE_SIZE, z: (gy + 0.5) * TILE_SIZE, roomId: -1 });
+      }
+    });
   });
 
   const rawSpawn = { x: rawRooms[0].cx * TILE_SIZE, z: rawRooms[0].cy * TILE_SIZE };

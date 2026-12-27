@@ -90,8 +90,12 @@ export function generateItem(slot, floor = 1, forcedRarity = null, diffId = 'nor
   const pool = preferred.length > 0 && Math.random() < 0.8 ? preferred : eligible;
   const tmpl = pool[Math.floor(Math.random() * pool.length)] || list[0];
 
-  // Steep floor curve + 10x Hell tier progression so deeper floors & higher Hell tiers always drop stronger gear!
-  const floorPower = 11 * Math.pow(1.24, safeFloor - 1) + (safeFloor - 1) * 4.5 + Math.random() * (3 + safeFloor * 1.4);
+  // Smooth floor progression: F1-F5 scales ~1.32x/floor (matching monster curve), F6+ scales linearly to prevent runaway exponential power explosion
+  const baseFloorPower =
+    safeFloor <= 5
+      ? 12 * Math.pow(1.32, safeFloor - 1)
+      : 12 * Math.pow(1.32, 4) + (safeFloor - 5) * 8;
+  const floorPower = baseFloorPower * (0.94 + Math.random() * 0.14);
   const power = Math.max(10, Math.round(floorPower * (diff.lootPowerMult || 1) * RARITIES[rarity].powerMult));
   const enchCount = rarity === 'mythic' ? 4 : rarity === 'unique' ? 3 : rarity === 'rare' ? 2 : 1;
   const enchants = rollEnchantmentsForSlot(slot, enchCount);
@@ -117,6 +121,7 @@ export function generateItem(slot, floor = 1, forcedRarity = null, diffId = 'nor
     power,
     diffId: diff.id,
     floorDropped: safeFloor,
+    forgeCount: 0,
     enchants,
   };
 }
@@ -246,7 +251,7 @@ export function migrateSave(raw) {
     colorIdx: Number.isFinite(raw.colorIdx) ? Math.abs(Math.floor(raw.colorIdx)) % 4 : 0,
     level: Math.max(1, Math.min(999, Math.floor(Number(raw.level) || 1))),
     xp: Math.max(0, Math.floor(Number(raw.xp) || 0)),
-    emeralds: Math.max(0, Math.min(1e13, Math.floor(Number(raw.emeralds) || 0))),
+    emeralds: Math.max(0, Math.min(1e14, Math.floor(Number(raw.emeralds) || 0))),
     enchantPoints: Math.max(0, Math.min(999, Math.floor(Number(raw.enchantPoints) || 0))),
     highestFloor: Math.max(1, Math.min(99, Math.floor(Number(raw.highestFloor) || 1))),
     totalKills: Math.max(0, Math.floor(Number(raw.totalKills) || 0)),
@@ -266,6 +271,9 @@ export function migrateSave(raw) {
         .map((it) => {
           const tmpl = getTemplate(it.slot, it.templateId);
           const rarity = RARITIES[it.rarity] ? it.rarity : 'common';
+          const diffId = DIFFICULTIES[it.diffId] ? it.diffId : 'normal';
+          const floorDropped = Math.max(1, Math.min(99, Math.floor(Number(it.floorDropped) || 1)));
+          const forgeCount = Math.max(0, Math.min(10, Math.floor(Number(it.forgeCount) || 0)));
           const enchants = Array.isArray(it.enchants)
             ? it.enchants
                 .filter((e) => e && ENCHANTMENTS[e.id])
@@ -275,15 +283,28 @@ export function migrateSave(raw) {
                   tier: Math.max(0, Math.min(3, Math.floor(Number(e.tier) || 0))),
                 }))
             : [];
+          let power = Math.max(1, Math.min(1e14, Math.floor(Number(it.power) || 10)));
+          // Gently normalize previously glitched runaway items (e.g. old F30+ shop box or infinite forging) without touching legitimate gear
+          const diffCfg = getDifficultyConfig(diffId);
+          const cappedFloor = Math.min(15, floorDropped);
+          const maxBaseFloor = cappedFloor <= 5 ? 12 * Math.pow(1.32, cappedFloor - 1) : 12 * Math.pow(1.32, 4) + (cappedFloor - 5) * 8;
+          const maxLegitPower = Math.max(
+            5000,
+            Math.round(maxBaseFloor * 1.15 * (diffCfg.lootPowerMult || 1) * (RARITIES[rarity]?.powerMult || 1) * 2.2)
+          );
+          if (diffId !== 'normal' && power > maxLegitPower) {
+            power = maxLegitPower;
+          }
           return {
             id: it.id,
             slot: it.slot,
             templateId: tmpl.templateId,
             name: typeof it.name === 'string' ? it.name.slice(0, 20) : tmpl.name,
             rarity,
-            power: Math.max(1, Math.min(1e13, Math.floor(Number(it.power) || 10))),
-            diffId: DIFFICULTIES[it.diffId] ? it.diffId : 'normal',
-            floorDropped: Math.max(1, Math.min(99, Math.floor(Number(it.floorDropped) || 1))),
+            power,
+            diffId,
+            floorDropped,
+            forgeCount,
             enchants,
           };
         })
@@ -432,7 +453,7 @@ export function computePlayerStats(save, clampForCoop = false) {
   const oTmpl = getTemplate('offhand', offhand?.templateId);
   const rTmpl = getTemplate('ring', ring?.templateId);
 
-  const clampP = (p, fb) => (clampForCoop ? Math.min(1e12, p || fb) : p || fb);
+  const clampP = (p, fb) => (clampForCoop ? Math.min(1e14, p || fb) : p || fb);
   const wP = clampP(weapon?.power, 12);
   const bP = clampP(bow?.power, 11);
   const hP = clampP(helmet?.power, 11);
@@ -479,27 +500,28 @@ export function computePlayerStats(save, clampForCoop = false) {
   const ferocityBonus = sumEnchantAcrossGear(equippedArr, 'ferocity');
 
   const globalDmgMult = (1 + (oTmpl.damageBonus || 0) + (rTmpl.damageBonus || 0) + surgeBonus) * (1 + avgMastery);
-  const meleeDamage = Math.round((wTmpl.baseDamage + wP * 1.25 + level * 1.6) * (1 + sharpBonus) * globalDmgMult);
-  const bowDamage = Math.round((bTmpl.baseDamage + bP * 1.05 + level * 1.25) * (1 + ricochetBonus) * globalDmgMult);
+  const meleeDamage = Math.round((wTmpl.baseDamage + wP * 2.2 + level * 1.6) * (1 + sharpBonus) * globalDmgMult);
+  const bowDamage = Math.round((bTmpl.baseDamage + bP * 1.85 + level * 1.25) * (1 + ricochetBonus) * globalDmgMult);
 
   const rawHp =
     (aTmpl.baseHp +
       (hTmpl.baseHp || 24) +
       (oTmpl.baseHp || 20) +
       (rTmpl.baseHp || 16) +
-      (aP * 4.2 + hP * 1.6 + oP * 1.4 + rP * 1.0) +
+      (aP * 1.8 + hP * 0.7 + oP * 0.6 + rP * 0.4) +
       level * 10) *
-    (1 + avgMastery * 0.75);
-  const maxHp = Math.round(rawHp * (1 + wisdomBonus + vitalityBonus));
+    (1 + avgMastery * 0.55);
+  const hpEnchantBonus = Math.min(1.0, wisdomBonus + vitalityBonus);
+  const maxHp = Math.round(rawHp * (1 + hpEnchantBonus));
 
   const damageReduction = Math.min(
-    0.78,
+    0.6,
     (aTmpl.damageReduction || 0) +
       (hTmpl.damageReduction || 0) +
       (oTmpl.damageReduction || 0) +
       protBonus +
       bulwarkBonus +
-      Math.min(0.12, avgMastery * 0.18)
+      Math.min(0.1, avgMastery * 0.14)
   );
 
   const moveSpeed = Math.min(11.5, 6.35 * (1 + (aTmpl.moveBonus || 0) + (rTmpl.moveBonus || 0) + hasteMoveBonus));
@@ -635,22 +657,31 @@ export function rerollItemEnchants(save, itemId) {
   return { ok: true, cost, refundPts, item };
 }
 
+export const MAX_FORGE_COUNT = 10;
+
 export function getForgeInfo(item) {
-  const gain = Math.max(5, Math.round((item?.power || 10) * 0.08));
+  const forgeCount = Math.max(0, Math.floor(Number(item?.forgeCount) || 0));
+  const maxed = forgeCount >= MAX_FORGE_COUNT;
+  const gain = Math.max(4, Math.round((item?.power || 10) * 0.06));
   const diff = getDifficultyConfig(item?.diffId || 'normal');
-  const cost = Math.round((18 + Math.pow(item?.power || 10, 0.72) * 3.0) * Math.max(1, Math.pow(diff.rewardMult || 1, 0.55)));
-  return { gain, cost };
+  const stepMult = 1 + forgeCount * 0.35;
+  const cost = Math.round(
+    (18 + Math.pow(item?.power || 10, 0.72) * 3.0) * Math.max(1, Math.pow(diff.rewardMult || 1, 0.55)) * stepMult
+  );
+  return { gain, cost, forgeCount, maxForge: MAX_FORGE_COUNT, maxed };
 }
 
 export function forgeUpgradeItem(save, itemId) {
   const item = save.inventory.find((i) => i.id === itemId);
   if (!item) return { ok: false, reason: '找不到裝備' };
-  const { gain, cost } = getForgeInfo(item);
+  const { gain, cost, forgeCount, maxForge, maxed } = getForgeInfo(item);
+  if (maxed) return { ok: false, reason: `已達強化上限 (${maxForge}/${maxForge})` };
   if (save.emeralds < cost) return { ok: false, reason: `需要 ${cost} 綠寶石` };
   save.emeralds -= cost;
   item.power += gain;
+  item.forgeCount = forgeCount + 1;
   writeLocalSave(save);
-  return { ok: true, cost, gain };
+  return { ok: true, cost, gain, forgeCount: item.forgeCount, maxForge };
 }
 
 export function salvageItem(save, itemId) {
@@ -695,7 +726,7 @@ export function getShopBoxPrices(floor = 1, diffId = 'normal') {
 
 export function buyMysteryBox(save, floor = 1, diffId = null) {
   const activeDiff = diffId || save.difficulty || 'normal';
-  const targetFloor = Math.max(floor, save.highestFloor);
+  const targetFloor = Math.max(1, Math.floor(Number(floor) || 1));
   const price = getShopBoxPrices(targetFloor, activeDiff).mystery;
   if (save.emeralds < price) return { ok: false, reason: `需要 ${price} 綠寶石` };
   save.emeralds -= price;
@@ -716,7 +747,7 @@ export function buyMysteryBox(save, floor = 1, diffId = null) {
 
 export function buyWeaponBox(save, floor = 1, diffId = null) {
   const activeDiff = diffId || save.difficulty || 'normal';
-  const targetFloor = Math.max(floor, save.highestFloor);
+  const targetFloor = Math.max(1, Math.floor(Number(floor) || 1));
   const price = getShopBoxPrices(targetFloor, activeDiff).weapon;
   if (save.emeralds < price) return { ok: false, reason: `需要 ${price} 綠寶石` };
   save.emeralds -= price;
@@ -736,7 +767,7 @@ export function buyWeaponBox(save, floor = 1, diffId = null) {
 
 export function buyMythicBox(save, floor = 1, diffId = null) {
   const activeDiff = diffId || save.difficulty || 'normal';
-  const targetFloor = Math.max(floor, save.highestFloor);
+  const targetFloor = Math.max(1, Math.floor(Number(floor) || 1));
   const price = getShopBoxPrices(targetFloor, activeDiff).mythic;
   if (save.emeralds < price) return { ok: false, reason: `需要 ${price} 綠寶石` };
   save.emeralds -= price;

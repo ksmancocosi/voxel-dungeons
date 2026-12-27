@@ -905,8 +905,8 @@ export class UIManager {
 
     // Tab: Consumables & Emerald Supply Shop
     if (this.activeTab === 'items') {
-      const floor = this.actions.getFloor();
-      const targetFloor = Math.max(floor, save.highestFloor);
+      const floor = Math.max(1, Math.floor(Number(this.actions.getFloor()) || 1));
+      const targetFloor = floor;
       const prices = getShopBoxPrices(targetFloor, activeDiffId);
       const cards = Object.values(CONSUMABLES).map((c) => {
         const qty = save.consumables?.[c.id] || 0;
@@ -1095,7 +1095,7 @@ export class UIManager {
         const isEq = save.equipped[item.slot] === item.id;
         const rarity = RARITIES[item.rarity] || RARITIES.common;
         const itemDiff = getDifficultyConfig(item.diffId || 'normal');
-        const { gain: forgeGain, cost: forgeCost } = getForgeInfo(item);
+        const { gain: forgeGain, cost: forgeCost, forgeCount, maxForge, maxed: forgeMaxed } = getForgeInfo(item);
         const { cost: rerollCost } = getRerollInfo(item);
         const wTmpl = item.slot === 'weapon' ? getTemplate('weapon', item.templateId) : null;
         const catDef = wTmpl ? WEAPON_CATEGORIES[wTmpl.category] : null;
@@ -1151,8 +1151,8 @@ export class UIManager {
                   ? `<span class="res-pill emerald-pill">✅ 已穿戴</span>`
                   : `<button class="primary-btn sm" type="button" data-equip-id="${item.id}">穿戴</button>`
               }
-              <button class="secondary-btn sm" type="button" data-forge-id="${item.id}">
-                🔨 強化+${formatNum(forgeGain)} (${formatNum(forgeCost)}💎)
+              <button class="secondary-btn sm" type="button" data-forge-id="${item.id}" ${forgeMaxed ? 'disabled' : ''}>
+                ${forgeMaxed ? `🔨 強化已滿 (${maxForge}/${maxForge})` : `🔨 強化+${formatNum(forgeGain)} (${forgeCount}/${maxForge} · ${formatNum(forgeCost)}💎)`}
               </button>
               <button class="ghost-btn sm" type="button" data-reroll-id="${item.id}">
                 🎲 洗詞條 (${formatNum(rerollCost)}💎)
